@@ -288,6 +288,19 @@ tens of thousands of answers — check the amount on their sign-up page). It is 
 **Gemini voice** now accepts several models (comma-separated under **Gemini voice model**): each model has its own free
 quota, and when one is used up the next is tried.
 
+### iPhone voice speed and the "dies the first time" fix (version 1.19)
+
+- **Speed:** open **Voices → iPhone voice** and drag **iPhone voice speed** (0.60–1.30×). The default is now **0.90×**,
+  a little slower than before. Press **▶ Try this speed** to hear it. Your old Speed number is carried over if you had
+  changed it. This only changes the iPhone voice: Deepgram, Cloudflare and Gemini voices stream ready-made audio and have
+  no speed control here.
+- **First-run cut-offs:** the first line after opening the app (or after a few quiet minutes) is when iOS has to load
+  the voice, and it used to look like a failure. Now the app speaks a silent warm-up line at START, waits longer for a
+  cold voice instead of cancelling it, and if the iPhone voice is cut off it retries once from the word it stopped at
+  before handing over to the next voice.
+- **Still dying?** Right after it happens, open **Speech & sounds → Copy sound log** and paste it into the chat. The log
+  is now kept even if you close the app, and shows the previous session too.
+
 ### Voices as priority blocks (version 1.18)
 
 **Speech & sounds → Voices** uses the same blocks as *Who reads the card*: **iPhone voice, Deepgram, Cloudflare,

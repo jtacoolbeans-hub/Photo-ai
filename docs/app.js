@@ -14,7 +14,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.18.0';
+const APP_VERSION = '1.19.0';
 const MIN_WORKER_VERSION = 5;
 const RECOMMENDED_WORKER_VERSION = 11; // 11 = Claude, Groq and Gemini in the order you choose
 
@@ -123,7 +123,7 @@ const DEFAULTS = {
   maxSide: 2048, jpegQuality: 85,
   timeoutSec: 8, stallLine: 'Great question. Give me just a second with that one.',
   lateAnswer: true, lateSec: 15, retryNone: 1,
-  voiceURI: '', rate: 1.0, toneVol: 0.3, speakQuestion: false, thinkTicks: true,
+  voiceURI: '', deviceRate: 0.9, toneVol: 0.3, speakQuestion: false, thinkTicks: true,
   btnSingle: 'toggle', btnDouble: 'capture', btnTriple: 'repeat', autoArm: false, keyboard: true, gamepad: true, binds: {}, sayReady: true, pressOverrides: true,
   camId: '', res: '1920x1440', camFps: 15, zoom: null, torch: false,
   useCrop: true, crop: { x: 0.1, y: 0.15, w: 0.8, h: 0.7 },
@@ -173,6 +173,10 @@ function loadSettings() {
   const order = saved.answerOrder.filter((w) => DEFAULTS.answerOrder.includes(w));
   for (const w of DEFAULTS.answerOrder) if (!order.includes(w)) order.push(w); // a new answerer added later goes at the bottom
   saved.answerOrder = order;
+  if (saved.deviceRate == null) { // 1.19: the iPhone voice has its own speed. Keep one you picked yourself; the untouched default 1.0 becomes the slower 0.9
+    saved.deviceRate = saved.rate != null && Math.abs(saved.rate - 1) > 0.001 ? saved.rate : 0.9;
+  }
+  delete saved.rate;
   if (!Array.isArray(saved.voiceOrder)) { // 1.18: the old "Voice engine" choice becomes voice priority blocks, in the same order it already used
     const ve = saved.voiceEngine || 'device', net = ['dg', 'cf', 'gemini'];
     saved.voiceOrder = ve === 'device' ? ['device', ...net] : ve === 'auto' ? [...net, 'device'] : [ve, ...net.filter((e) => e !== ve), 'device'];
@@ -317,8 +321,12 @@ let loopPausedForSpeech = false, loopHold = 0, loopResumeTimer = null, audioQuie
 function quietWebAudio() { if (actx && actx.state === 'running') { audioQuiet = true; actx.suspend().catch(() => {}); sev('beeps paused for the voice'); } else if (actx) audioQuiet = true; }
 function wakeAudio() { audioQuiet = false; if (actx && actx.state !== 'running' && actx.state !== 'closed') return actx.resume().catch(() => {}); return Promise.resolve(); }
 // Recent sound events, for "Copy sound log" — shows exactly what interrupted the voice.
-const sevents = [];
-function sev(t) { sevents.push(new Date().toTimeString().slice(0, 8) + '.' + String(Date.now() % 1000).padStart(3, '0') + '  ' + t); if (sevents.length > 120) sevents.shift(); }
+const sevents = []; let prevLog = '', sevSaveT = 0;
+try { prevLog = localStorage.getItem('cardAssistant.soundlog') || ''; } catch {}
+function sev(t) {
+  sevents.push(new Date().toTimeString().slice(0, 8) + '.' + String(Date.now() % 1000).padStart(3, '0') + '  ' + t); if (sevents.length > 120) sevents.shift();
+  if (!sevSaveT) sevSaveT = setTimeout(() => { sevSaveT = 0; try { localStorage.setItem('cardAssistant.soundlog', sevents.join('\n')); } catch {} }, 1500); // survives the app being closed/reloaded after a first-run failure
+}
 // While anything is being said, the background loop is held: paused (by default) and NEVER restarted, so it
 // can't cut into the voice. It resumes 0.8 s after the last thing is said (not between sentences or items).
 // How the iPhone voice is played. iOS decides whether speech is audible (e.g. with the silent switch on) from what else the page is
@@ -332,6 +340,7 @@ const LAB_VARIANTS = [
   { id: 6, loop: 'play',  wa: 'run',   session: 'auto',           label: 'normal audio mode (follows the silent switch)' },
   { id: 7, loop: 'play',  wa: 'run',   session: 'playback',       label: 'short pieces, one sentence at a time', chunk: true },
 ];
+const devRate = () => Math.min(1.6, Math.max(0.4, +S.deviceRate || 0.9)); // iPhone voice speed (online voices stream fixed-speed audio)
 function deviceMode() { return LAB_VARIANTS.find((v) => v.id === +S.deviceMode) || LAB_VARIANTS[0]; }
 function holdLoop(forDevice) {
   loopHold++; clearTimeout(loopResumeTimer);
@@ -490,40 +499,65 @@ function deviceChunks(text, max = 150) { // whole sentences, a few together: iOS
   }
   return out.length ? out : [String(text)];
 }
-async function speakDevice(text) { // piece by piece; if a piece dies, report exactly how far we got
+let deviceRetries = 0, deviceWarmAt = 0; // retries used in this answer; when the iPhone voice last finished a line (a long quiet spell makes it "cold")
+async function speakDevice(text) { // piece by piece; if a piece is cut off, try the iPhone voice once more from that word, then report how far we got
   const pieces = deviceChunks(text); let off = 0, any = false; const ep = speechEpoch;
+  const gone = () => ({ started: any, died: false, error: '', spokenChars: text.length, failed: false, cancelled: true });
   for (const piece of pieces) {
-    if (ep !== speechEpoch) return { started: any, died: false, error: '', spokenChars: text.length, failed: false, cancelled: true };
-    const at = text.indexOf(piece, off), r = await speakDeviceNow(piece);
-    if (ep !== speechEpoch) return { started: any, died: false, error: '', spokenChars: text.length, failed: false, cancelled: true };
-    if (r.started) any = true;
-    if (!r.started || r.died || r.error) return { started: any, died: r.started, error: r.error, spokenChars: Math.max(0, at) + (r.died ? Math.min(r.spokenChars || 0, piece.length) : 0), failed: true };
+    if (ep !== speechEpoch) return gone();
+    const at = Math.max(0, text.indexOf(piece, off));
+    let sub = piece, base = 0, tries = 0, r;
+    for (;;) {
+      r = await speakDeviceNow(sub);
+      if (ep !== speechEpoch) return gone();
+      if (r.started) any = true;
+      const bad = !r.started || r.died || r.error;
+      if (!bad) break;
+      const spoken = r.started ? Math.min(r.spokenChars || 0, sub.length) : 0;
+      if (tries < 1 && deviceRetries < 2) { // a cold or glitching iOS often takes it on the second go: don't hand over yet
+        tries++; deviceRetries++;
+        sev('iPhone voice ' + (r.started ? 'cut off after ' + (base + spoken) + ' characters' : 'did not start') + ' — one more try on the iPhone voice');
+        try { speechSynthesis.cancel(); } catch {}
+        setAudioSession();
+        await sleep(700); // iOS drops a speak() that comes right after cancel()
+        if (ep !== speechEpoch) return gone();
+        const rest = sub.slice(spoken).trim();
+        if (!rest) { r = { started: true }; break; }
+        base += spoken; sub = rest;
+        continue;
+      }
+      return { started: any, died: r.started, error: r.error, spokenChars: at + base + spoken, failed: true };
+    }
     off = at + piece.length;
   }
   return { started: any, died: false, error: '', spokenChars: text.length, failed: false };
 }
-function speakDeviceNow(text) {
+function speakDeviceNow(text, opts = {}) {
   return new Promise((resolve) => {
     let done = false, started = false, tries = 0, cur = null, kick = null, poll = null, errName = '', died = false, gotB = false, lastB = 0, spoke = 0;
     deviceSpeaking = true;
     const ep = speechEpoch;
     const dm = deviceMode();
+    const cold = Date.now() - deviceWarmAt > 120000; // nothing spoken for a couple of minutes (or since START): iOS may need longer to wake the voice
+    const deadMs = Math.max(2500, 2500 / devRate()); // slower speech means longer gaps between word events
+    if (!opts.warm) sev('iPhone voice line: ' + text.length + ' chars · ' + (cold ? 'cold' : 'warm') + ' · speed ' + devRate().toFixed(2) + ' · loop ' + (keepAlive && !keepAlive.paused ? 'playing' : 'paused') + ' · web audio ' + (actx ? actx.state : 'none'));
     try { if (navigator.audioSession) navigator.audioSession.type = dm.session; } catch {}
     if (dm.loop === 'play' && keepAlive && keepAlive.paused && running) keepAlive.play().catch(() => {});
     if (dm.wa === 'quiet') quietWebAudio(); else { audioQuiet = false; if (actx && actx.state !== 'running') actx.resume().catch(() => {}); }
     // Generous time limit from the word count (≈140 words a minute, plus margin). If iOS gets stuck, we STOP it
     // (so the next sentence isn't queued behind a stuck one) and move on.
     const words = text.split(/\s+/).length;
-    const limit = Math.max(5000, 2000 + words / 2.3 * 1000 / (S.rate || 1) * 1.35);
+    const limit = Math.max(cold ? 9000 : 5000, 2000 + words / 2.3 * 1000 / devRate() * 1.35);
     const total = setTimeout(() => {
       if (started) died = true;
       sev(started ? 'voice stuck — stopping it' : 'voice never started — giving up on this line');
-      if (!started) { speechNote = 'Speech is not starting — run Speech & sounds → Audio check'; }
+      if (!started && !opts.warm) { speechNote = 'Speech is not starting — run Speech & sounds → Audio check'; }
       try { speechSynthesis.cancel(); } catch {}
       finish();
     }, limit);
     const finish = () => {
       if (done) return; done = true; speaking = false; deviceSpeaking = false; clearTimeout(total); clearTimeout(kick); clearInterval(poll);
+      if (started && !died) deviceWarmAt = Date.now();
       setAudioSession(); // back to the normal audio mode
       setSub(); resolve({ started, error: errName, died, spokenChars: spoke });
     };
@@ -534,7 +568,7 @@ function speakDeviceNow(text) {
       const v = speechSynthesis.getVoices().find((x) => x.voiceURI === S.voiceURI);
       if (v) u.voice = v;
       u.lang = (v && v.lang) || 'en-US';
-      u.rate = S.rate || 1; u.volume = 1;
+      u.rate = devRate(); u.volume = opts.volume == null ? 1 : opts.volume;
       const short = '"' + text.slice(0, 24) + (text.length > 24 ? '…"' : '"');
       u.onstart = () => { if (cur !== u) return; started = true; lastB = Date.now(); sev('voice started ' + short); if (/not starting/.test(speechNote)) speechNote = ''; clearTimeout(kick); };
       u.onboundary = (e) => { if (cur !== u) return; gotB = true; lastB = Date.now(); spoke = e.charIndex || 0; };
@@ -549,7 +583,7 @@ function speakDeviceNow(text) {
       poll = setInterval(() => {
         if (done || cur !== u || !started) return;
         // iOS can take the audio away ~1–3 s in and never say so: words stop arriving. Notice fast, stop it, hand the rest on.
-        if (gotB && Date.now() - lastB > 2500 && (speechSynthesis.speaking || speechSynthesis.pending)) {
+        if (gotB && Date.now() - lastB > deadMs && (speechSynthesis.speaking || speechSynthesis.pending)) {
           if (!/\s/.test(text.slice(spoke).trim())) { // it reached the last word and iOS just never said "done": that's finished, not dead
             sev('voice reached the last word ' + short + ' — treating it as finished'); liveUtterances.delete(u);
             try { speechSynthesis.cancel(); } catch {} finish(); return;
@@ -559,15 +593,19 @@ function speakDeviceNow(text) {
         }
         if (!speechSynthesis.speaking && !speechSynthesis.pending) { sev('voice finished ' + short + ' (no end event)'); liveUtterances.delete(u); finish(); }
       }, 300);
-      kick = setTimeout(() => {
+      let waited = 0;
+      const kickCheck = () => {
         if (started || done) return;
         if (ep !== speechEpoch) { finish(); return; } // STOP was pressed: don't retry
         // iOS sometimes skips the "started" event while it IS talking: never cut that off
         if (speechSynthesis.speaking && !speechSynthesis.pending) { started = true; sev('no start event, but it is talking — leaving it alone'); return; }
+        // Still queued = iOS is probably loading the voice (the first line after a quiet spell). Cancelling it would start the load again: wait.
+        if (speechSynthesis.pending && waited < 2) { waited++; sev('voice is still loading — waiting'); kick = setTimeout(kickCheck, cold ? 3500 : 2000); return; }
         sev('voice did not start — retrying');
         if (tries < 2) { try { speechSynthesis.cancel(); } catch {} cur = null; setTimeout(say, 500); } // iOS drops a speak() that comes right after cancel()
-        else { speechNote = 'Speech is not starting — run Speech & sounds → Audio check'; setSub(); }
-      }, 2000); // iOS normally starts within about half a second
+        else { if (!opts.warm) speechNote = 'Speech is not starting — run Speech & sounds → Audio check'; setSub(); }
+      };
+      kick = setTimeout(kickCheck, cold ? 4000 : 2000); // iOS normally starts within about half a second; the first line after a quiet spell can take longer
     };
     speaking = true; setSub();
     // Anything still "talking" now is a leftover (we say one thing at a time): clear it so we don't queue behind it.
@@ -859,7 +897,8 @@ function unlockSpeech() {
     const v = speechSynthesis.getVoices().find((x) => x.voiceURI === S.voiceURI);
     if (v) u.voice = v;
     u.lang = (v && v.lang) || 'en-US'; u.volume = (S.sayReady && firstVoice() === 'device') ? 1 : 0.01;
-    liveUtterances.add(u); u.onend = u.onerror = () => liveUtterances.delete(u);
+    liveUtterances.add(u); u.onend = () => { liveUtterances.delete(u); deviceWarmAt = Date.now(); sev('warm-up line finished — iPhone voice is loaded'); }; u.onerror = () => liveUtterances.delete(u);
+    sev('warm-up line sent at START');
     speechSynthesis.speak(u);
   } catch {}
   setAudioSession();
@@ -1950,7 +1989,7 @@ $('acCopy').onclick = async () => {
   catch { $('acMsg').textContent = 'Could not copy automatically — long-press the report above to select it.'; }
 };
 $('btnCopyEvents').onclick = async () => {
-  const txt = 'App ' + APP_VERSION + ' · voices: ' + S.voiceOrder.filter((e) => S.voiceOn[e]).join(' → ') + ' · pause background: ' + S.pauseLoopForSpeech + '\n' + sevents.join('\n');
+  const txt = 'App ' + APP_VERSION + ' · voices: ' + S.voiceOrder.filter((e) => S.voiceOn[e]).join(' → ') + ' · pause background: ' + S.pauseLoopForSpeech + ' · iPhone speed: ' + devRate().toFixed(2) + '\n' + (prevLog ? '--- previous session ---\n' + prevLog + '\n--- this session ---\n' : '') + sevents.join('\n');
   try { await navigator.clipboard.writeText(txt); $('speechInfo').textContent = 'Sound log copied — paste it into the chat.'; }
   catch { $('speechInfo').textContent = txt; }
 };
@@ -2241,6 +2280,16 @@ function renderVoiceBlocks() { renderBlocks('voice'); }
 function setVoiceFirst(e) { S.voiceOrder = [e, ...S.voiceOrder.filter((x) => x !== e)]; S.voiceOn = { ...S.voiceOn, [e]: true }; }
 setInterval(() => { if (!document.hidden && $('voiceBlocks') && $('voiceBlocks').offsetParent) renderVoiceBlocks(); }, 3000); // resting / used-up badges change over time
 
+function wireDeviceSpeed() {
+  const r = $('devRate'), l = $('devRateVal'); if (!r) return;
+  r.value = S.deviceRate; const show = () => { l.textContent = (+r.value).toFixed(2) + '×' + (+r.value < 0.85 ? ' slow' : +r.value > 1.0 ? ' fast' : ''); };
+  show();
+  r.oninput = () => { S.deviceRate = +r.value; show(); saveSettings(); };
+  $('btnTryRate').onclick = () => {
+    try { speechSynthesis.cancel(); } catch {}
+    setTimeout(async () => { holdLoop(true); try { await speakDeviceNow('This is how fast the iPhone voice will read your answers. Two plus two equals four.', { warm: true }); } finally { releaseLoop(); } }, 400);
+  };
+}
 function init() {
   wireBlocks('answer'); wireBlocks('voice');
   buildCueSettings();
@@ -2248,6 +2297,7 @@ function init() {
   updateSpeechInfo();
   speechSynthesis.addEventListener && speechSynthesis.addEventListener('voiceschanged', updateSpeechInfo);
   bindSettings();
+  wireDeviceSpeed();
   syncPreset();
   drawCropBox();
   loadVoices();
