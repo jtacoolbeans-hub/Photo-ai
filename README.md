@@ -288,6 +288,18 @@ tens of thousands of answers — check the amount on their sign-up page). It is 
 **Gemini voice** now accepts several models (comma-separated under **Gemini voice model**): each model has its own free
 quota, and when one is used up the next is tried.
 
+### Every question read, worked solutions, shrunk picture (version 1.21)
+
+- **Bug fixed:** with a `<WORK>…</WORK><SPEAK>…</SPEAK>` prompt that gives one block per question, 1.20 read only the
+  first question. All blocks are now read, in order.
+- **Better explanations:** under **What should it do with the card?** pick **Worked solutions — explain the steps out
+  loud**. It tells the AI to do the working silently first, then speak what is given, the formula in words, each step
+  with the real numbers, and the final answer with its choice letter. Raise **Max answer tokens** (Groq) to about 4000 if
+  you use it on pages with many questions. Your own custom prompt is left alone until you pick a preset.
+- **Picture shown small inside black:** if the camera frame itself turns into a small picture with black around it (it
+  happened after "picture black" restarts), the app now notices after 3 seconds and restarts the camera. **Copy sound
+  log** now includes a "camera opened" line with the frame, stage and video sizes to help diagnose it.
+
 ### Picture size, skipped cards and the Back button (version 1.20)
 
 - **Picture size:** the camera picture is now sized by the app to fit your screen, so it can no longer shrink into one

@@ -14,7 +14,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.20.0';
+const APP_VERSION = '1.21.0';
 const MIN_WORKER_VERSION = 5;
 const RECOMMENDED_WORKER_VERSION = 11; // 11 = Claude, Groq and Gemini in the order you choose
 
@@ -99,7 +99,15 @@ const PROMPT_QUESTION =
   'The photo shows a paper card or page with printed questions. A stage performer will hear your answers through an earbud.\n' +
   'Answer each question correctly and briefly.\n' + MULTI_FORMAT;
 const DEFAULT_PROMPT = PROMPT_ANYTHING;
-const PROMPTS = { anything: PROMPT_ANYTHING, question: PROMPT_QUESTION };
+const PROMPT_STEPS =
+  'The photo shows a paper card or page of questions (maths, physics, engineering or similar), often multiple choice. A performer will hear your answers through an earbud, so teach each one clearly out loud.\n' +
+  'First, inside <WORK> and </WORK>, do ALL the working silently, once, for every question: read each question carefully, pick the right method, calculate with the exact numbers, check the units, and match the result to the choices. Nothing inside WORK is spoken.\n' +
+  'Then give one pair per question, in order, top to bottom:\n' +
+  'Q1: <the question number and what is asked, at most 12 words>\n' +
+  'A1: <a spoken explanation in plain words, 4 to 7 short sentences. Say what is given, with the numbers and units written out as words. Say the formula in words and why it applies. Then give each calculation step with the actual numbers, and the result of each step. Finish with the final answer, its units, and the choice letter if there are choices.>\n' +
+  'Q2: <next question>\nA2: <its explanation>\n(and so on)\n' +
+  "Never use symbols, equations, lists or markdown in the Q and A lines: write 'squared', 'divided by', 'times', 'square root of'. Do not skip a question. If a value is missing or unreadable, say so in a few words and give your best estimate. Reply with just the word NONE if no card or page is visible.";
+const PROMPTS = { anything: PROMPT_ANYTHING, question: PROMPT_QUESTION, steps: PROMPT_STEPS };
 
 // How quickly a card is read once it is placed. "Still checks" must pass, then the sharpest of N frames is sent.
 const PRESETS = {
@@ -1050,6 +1058,7 @@ async function openCamera(opts = {}) {
   setupCamControls(caps);
   listCameras();
   prevGrey = null;
+  try { const st = t.getSettings ? t.getSettings() : {}, sr = $('stage').getBoundingClientRect(), vr = vid.getBoundingClientRect(); sev('camera opened: frame ' + vid.videoWidth + '×' + vid.videoHeight + ' · track ' + st.width + '×' + st.height + ' · stage ' + Math.round(sr.width) + '×' + Math.round(sr.height) + ' · video ' + Math.round(vr.width) + '×' + Math.round(vr.height) + (safeMode ? ' · safe mode' : '')); } catch {}
   $('camInfo').textContent = (t.label || 'Camera') + ' · ' + vid.videoWidth + '×' + vid.videoHeight + (safeMode ? ' · safe mode' : '');
 }
 
@@ -1059,7 +1068,7 @@ async function openCamera(opts = {}) {
 let camLost = false, autoRetries = 0, retryTimer = null;
 async function restartCamera(reason) {
   if (restarting || camBusy || !running) return;
-  if (reason === 'picture black' && Date.now() - lastRestartAt < 20000) return;
+  if (/^picture (black|shrunk)/.test(reason) && Date.now() - lastRestartAt < 20000) return;
   restarting = true; restartingSince = Date.now(); clearTimeout(retryTimer);
   const gesture = /^(manual|tap|key)/.test(reason);
   // only a frozen/black/stopped camera that keeps failing falls back to 720p; coming back to the app never does
@@ -1124,7 +1133,24 @@ setInterval(() => {
   else if (mutedSince && now - mutedSince > 3000) restartCamera('camera muted by iOS');
   else if (frozen) restartCamera('picture frozen');
   else if (blackSince && now - blackSince > 4000) restartCamera('picture black');
+  else if (!showing && !restarting && !camBusy && frameShrunk()) { if (!shrunkSince) shrunkSince = now; if (now - shrunkSince > 3000) { shrunkSince = 0; sev('picture is a small box inside black — restarting the camera'); restartCamera('picture shrunk'); } }
+  else shrunkSince = 0;
 }, 1500);
+// After a camera restart iOS sometimes sends frames where the real picture sits small inside a black border. The crop box and page check then look at the wrong place.
+let shrunkSince = 0; const shrinkCv = document.createElement('canvas'); shrinkCv.width = shrinkCv.height = 40;
+function frameShrunk() {
+  if (!video.videoWidth || video.paused) return false;
+  try {
+    const c = shrinkCv.getContext('2d', { willReadFrequently: true }); c.drawImage(video, 0, 0, 40, 40);
+    const d = c.getImageData(0, 0, 40, 40).data; let ringSum = 0, ringMax = 0, ringN = 0, midSum = 0, midN = 0;
+    for (let y = 0; y < 40; y++) for (let x = 0; x < 40; x++) {
+      const i = (y * 40 + x) * 4, l = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+      if (x < 5 || x >= 35 || y < 5 || y >= 35) { ringSum += l; ringN++; if (l > ringMax) ringMax = l; }
+      else if (x >= 10 && x < 30 && y >= 10 && y < 30) { midSum += l; midN++; }
+    }
+    return ringMax < 14 && ringSum / ringN < 4 && midSum / midN > 25;
+  } catch { return false; }
+}
 
 function setupCamControls(caps) {
   if (caps.zoom) {
@@ -1653,9 +1679,20 @@ function replyWhy(text, finish) { // why a reply had nothing to say, in plain wo
 function parseReply(text) {
   text = String(text || '').trim();
   // Prompts that ask for <WORK>…</WORK><SPEAK>…</SPEAK>: only the SPEAK part is for the ear, the working is just for the AI
-  const sp = text.match(/<SPEAK>([\s\S]*?)(<\/SPEAK>|$)/i);
-  if (sp) text = sp[1].trim();
-  else if (/<WORK>/i.test(text)) text = text.replace(/<WORK>[\s\S]*?(<\/WORK>|$)/i, '').trim();
+  const blocks = [...text.matchAll(/<SPEAK>([\s\S]*?)(?:<\/SPEAK>|(?=<SPEAK>)|$)/gi)].map((m) => m[1].trim()).filter(Boolean); // there can be one SPEAK block per question
+  if (blocks.length) {
+    if (blocks.some((b) => /^\W*Q\s*\d*\s*:/im.test(b))) text = blocks.join('\n'); // Q1:/A1: lines inside the SPEAK part: parsed below
+    else { // each block is one question's spoken answer
+      const sentence = (l) => (/[.!?:]$/.test(l) ? l : l + '.');
+      const its = blocks.map((b) => {
+        const lines = b.split('\n').map(unmark).filter((l) => l && !/^[-=_*~\s]{3,}$/.test(l)); let q = '';
+        if (lines.length > 1 && /^\W*(question|q)\s*\d+\W*$/i.test(lines[0])) q = lines.shift();
+        return { q, a: lines.map(sentence).join(' '), key: (q + ' ' + lines.join(' ')).slice(0, 120) };
+      }).filter((it) => it.a);
+      if (!its.length) return null;
+      return { q: its.map((it) => it.key).join(' | '), a: displayItems(its), items: its };
+    }
+  } else if (/<WORK>/i.test(text)) text = text.replace(/<WORK>[\s\S]*?(<\/WORK>|$)/i, '').trim();
   if (!text || /^\W*NONE\W*$/i.test(text) || /^NONE\b/i.test(text)) return null;
   const items = []; let cur = null, field = null;
   for (const raw of text.split('\n')) {
