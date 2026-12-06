@@ -14,7 +14,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.19.0';
+const APP_VERSION = '1.20.0';
 const MIN_WORKER_VERSION = 5;
 const RECOMMENDED_WORKER_VERSION = 11; // 11 = Claude, Groq and Gemini in the order you choose
 
@@ -107,7 +107,7 @@ const PRESETS = {
   fast:    { stillFrames: 2, windowFrames: 2, watchFps: 4, activeFps: 10 },
   careful: { stillFrames: 3, windowFrames: 4, watchFps: 3, activeFps: 8 },
 };
-const CUE_KEYS = ['start', 'ready', 'disarmed', 'captured', 'thinking', 'answer', 'failed'];
+const CUE_KEYS = ['start', 'ready', 'disarmed', 'captured', 'thinking', 'answer', 'failed', 'skipped'];
 
 const DEFAULTS = {
   workerUrl: '', token: '',
@@ -254,6 +254,7 @@ const TONES = {
   thinking: [[440, .05]],
   answer:   [[784, .07], [1047, .12]],
   failed:   [[311, .14], [0, .06], [233, .22]],
+  skipped:  [[587, .06], [0, .05], [587, .06], [0, .05], [494, .1]], // read, but nothing to say: see the on-screen note
 };
 function audioCtx() {
   if (!actx) {
@@ -268,7 +269,7 @@ function audioCtx() {
   return actx;
 }
 const CUES = [['start', 'App started'], ['ready', 'Armed'], ['disarmed', 'Disarmed'], ['captured', 'Card captured'],
-              ['thinking', 'Waiting for Gemini (tick)'], ['answer', 'Answer coming'], ['failed', 'Failed / stall line']];
+              ['thinking', 'Waiting for Gemini (tick)'], ['answer', 'Answer coming'], ['failed', 'Failed / stall line'], ['skipped', 'Read but skipped (cut off / same card)']];
 // iPhone Safari has no web vibration. Where a browser does (e.g. Android), "Vibrate" cues work.
 const CAN_VIBRATE = typeof navigator.vibrate === 'function';
 const VIBES = { start: [80], ready: [40, 40, 40], disarmed: [120], captured: [30], thinking: [15], answer: [60, 40, 60], failed: [200, 80, 200] };
@@ -990,6 +991,7 @@ let video = $('video');
 let lastFrameAt = performance.now(), lastCT = 0, lastCTAt = performance.now(), blackSince = 0, mutedSince = 0;
 let settleUntil = 0, restartingSince = 0, hiddenAt = 0;
 let camBusy = false, restarting = false, lastRestartAt = 0, camRestarts = 0, camNote = '', safeMode = false;
+let stageFit = '';
 const hasRVFC = 'requestVideoFrameCallback' in HTMLVideoElement.prototype;
 
 // A brand-new <video> element every time avoids iOS cases where the old one stays frozen or black.
@@ -997,7 +999,8 @@ function freshVideoElement() {
   const old = video, v = document.createElement('video');
   v.id = 'video'; v.setAttribute('playsinline', ''); v.playsInline = true; v.muted = true; v.autoplay = true;
   old.parentNode.replaceChild(v, old);
-  video = v;
+  video = v; stageFit = '';
+  ['loadedmetadata', 'resize', 'playing'].forEach((ev) => v.addEventListener(ev, () => fitStage()));
   if (hasRVFC) { // fires once per new picture; if it stops, the feed is frozen
     const cb = () => { if (video !== v) return; lastFrameAt = performance.now(); v.requestVideoFrameCallback(cb); };
     v.requestVideoFrameCallback(cb);
@@ -1590,16 +1593,20 @@ async function runCapture(c, my) {
   if (S.freezeMode === 'answer') unfreezeView();
   entry.latencyMs = Math.round(performance.now() - t0);
   entry.geminiMs = res.geminiMs; entry.model = res.model || ''; entry.attempts = res.attempts;
-  entry.reply = res.text || ''; entry.error = res.error || '';
+  entry.reply = res.text || ''; entry.error = res.error || ''; entry.finish = res.finishReason || '';
 
   const parsed = res.ok ? parseReply(res.text) : null;
   let next; // what to do once the entry is logged
   readNote = !res.ok && isQuota(res.error) ? 'Card reading: ' + friendlyError(res.error) + ' — add more models or turn on billing' : '';
   if (!res.ok) { entry.status = 'fail'; next = 'stall'; }
   else if (!parsed) {
-    if (c.source === 'auto' && noneRetries < (+S.retryNone || 0) && !stalled) { entry.status = 'none-retry'; next = 'retry'; }
-    else { entry.status = 'none'; next = 'stall'; }
-  } else if (c.source === 'auto' && parsed.q && parsed.q === last.q && !stalled) { entry.status = 'duplicate'; next = 'skip'; }
+    const why = replyWhy(res.text, res.finishReason); entry.why = why;
+    if (c.source === 'auto' && noneRetries < (+S.retryNone || 0) && !stalled) { entry.status = 'none-retry'; next = 'retry'; skipNote = 'Card read but nothing to say — ' + why + ' · trying once more'; }
+    else { entry.status = 'none'; next = 'stall'; skipNote = 'Card read but nothing to say — ' + why; }
+    skipNoteAt = Date.now(); sev('skipped: ' + why + ' (finish ' + (res.finishReason || '?') + ')');
+  } else if (c.source === 'auto' && parsed.q && parsed.q === last.q && !stalled) {
+    entry.status = 'duplicate'; next = 'skip'; entry.why = 'same question as the last answer';
+    skipNote = 'Same question as the last answer — not read again (press Repeat to hear it again)'; skipNoteAt = Date.now(); sev('skipped: duplicate question'); }
   else {
     entry.status = stalled ? 'late-answer' : 'answer'; next = 'speak';
     entry.items = parsed.items.length;
@@ -1609,9 +1616,9 @@ async function runCapture(c, my) {
   logCapture(entry); // logged BEFORE speaking, so it is saved even if something interrupts the speech
   showLast(entry);
 
-  if (next === 'retry') { noneRetries++; finish(false, true); } // try again with the next still window
+  if (next === 'retry') { noneRetries++; await tone('skipped'); if (gone()) return; setSub(); finish(false, true); } // try again with the next still window
   else if (next === 'stall') { if (!stalled) { await tone('failed'); if (gone()) return; await speak(S.stallLine); } if (!gone()) finish(true); }
-  else if (next === 'skip') finish(true);
+  else if (next === 'skip') { await tone('skipped'); if (gone()) return; setSub(); finish(true); }
   else {
     await speechChain; // let the stall line finish first
     if (gone()) return;
@@ -1635,8 +1642,20 @@ function finish(waitForChange, retry = false) {
 }
 
 // Reads "Q1: … / A1: … / Q2: … / A2: …" (or plain "Q:/A:", or unlabeled text) into a list of items.
+function replyWhy(text, finish) { // why a reply had nothing to say, in plain words
+  const t = String(text || '');
+  if (/length|max_tokens|MAX_TOKENS/i.test(String(finish || ''))) return 'the AI ran out of room (raise Max tokens) before giving its answer';
+  if (/<WORK>/i.test(t) && !/<SPEAK>/i.test(t)) return 'the AI showed its working but never gave a spoken answer';
+  if (/<SPEAK>/i.test(t)) return 'the AI left its spoken answer empty';
+  if (/^\W*NONE/i.test(t.trim())) return 'no question found on the card';
+  return 'the reply had no answer in it';
+}
 function parseReply(text) {
   text = String(text || '').trim();
+  // Prompts that ask for <WORK>…</WORK><SPEAK>…</SPEAK>: only the SPEAK part is for the ear, the working is just for the AI
+  const sp = text.match(/<SPEAK>([\s\S]*?)(<\/SPEAK>|$)/i);
+  if (sp) text = sp[1].trim();
+  else if (/<WORK>/i.test(text)) text = text.replace(/<WORK>[\s\S]*?(<\/WORK>|$)/i, '').trim();
   if (!text || /^\W*NONE\W*$/i.test(text) || /^NONE\b/i.test(text)) return null;
   const items = []; let cur = null, field = null;
   for (const raw of text.split('\n')) {
@@ -1746,7 +1765,7 @@ function setSub() {
   const bits = [];
   bits.push(wakeLock ? 'Screen lock: held' : 'Screen lock: NOT held (set Auto-Lock to Never)');
   if (camNote) bits.unshift(camNote);
-  if (skipNote && Date.now() - skipNoteAt < 8000) bits.push(skipNote);
+  if (skipNote && Date.now() - skipNoteAt < 15000) bits.push(skipNote);
   if (needChange && armed && phase === 'watch') bits.push('waiting for card to change');
   if (speaking) bits.push(speakProg && speakProg.n > 1 ? 'speaking ' + speakProg.i + ' of ' + speakProg.n : 'speaking');
   if (armed && phase === 'watch' && !lastPage.present && !needChange && S.pageDetect !== 'off') bits.push('no page in view (' + lastPage.reason + ')');
@@ -1828,7 +1847,7 @@ $('btnStart').onclick = async () => {
   $('btnStart').innerHTML = '● RUNNING<small>camera on</small>';
   $('btnStart').classList.remove('pri'); $('btnStart').classList.add('running');
   $('placeholder').style.display = 'none';
-  $('stage').classList.add('on');
+  $('stage').classList.add('on'); fitStage();
   drawCropBox();
   await tone('start');
   if (netVoice()) { await checkWorker(); prewarmVoice(); if (S.sayReady && isParallel(voiceOrder()[0])) speak('Ready'); }
@@ -2280,6 +2299,24 @@ function renderVoiceBlocks() { renderBlocks('voice'); }
 function setVoiceFirst(e) { S.voiceOrder = [e, ...S.voiceOrder.filter((x) => x !== e)]; S.voiceOn = { ...S.voiceOn, [e]: true }; }
 setInterval(() => { if (!document.hidden && $('voiceBlocks') && $('voiceBlocks').offsetParent) renderVoiceBlocks(); }, 3000); // resting / used-up badges change over time
 
+// The picture is sized by us (not by the video's own size), so a camera restart or resolution change on iOS can't leave it tiny in a big box.
+function fitStage() {
+  const st = $('stage'); if (!st.classList.contains('on') || document.body.classList.contains('showmode')) return;
+  const vw = video.videoWidth, vh = video.videoHeight; if (!vw || !vh) return;
+  const avail = Math.max(120, (st.parentElement.clientWidth || innerWidth) - 16 - 4);
+  const maxH = Math.max(170, innerHeight - 480) - 4;
+  const cw = Math.floor(Math.min(avail, maxH * vw / vh)), ch = Math.round(cw * vh / vw);
+  const key = cw + 'x' + ch; if (key === stageFit) return; stageFit = key;
+  st.style.width = (cw + 4) + 'px'; st.style.height = (ch + 4) + 'px';
+}
+['loadedmetadata', 'resize', 'playing'].forEach((ev) => video.addEventListener(ev, fitStage));
+addEventListener('resize', fitStage); addEventListener('orientationchange', () => setTimeout(fitStage, 300));
+setInterval(fitStage, 1500);
+$('btnBack').onclick = () => {
+  if (running && !confirm('Leave the show app? The camera will stop.')) return;
+  try { speechSynthesis.cancel(); } catch {}
+  location.href = 'index.html';
+};
 function wireDeviceSpeed() {
   const r = $('devRate'), l = $('devRateVal'); if (!r) return;
   r.value = S.deviceRate; const show = () => { l.textContent = (+r.value).toFixed(2) + '×' + (+r.value < 0.85 ? ' slow' : +r.value > 1.0 ? ' fast' : ''); };

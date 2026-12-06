@@ -288,6 +288,17 @@ tens of thousands of answers — check the amount on their sign-up page). It is 
 **Gemini voice** now accepts several models (comma-separated under **Gemini voice model**): each model has its own free
 quota, and when one is used up the next is tried.
 
+### Picture size, skipped cards and the Back button (version 1.20)
+
+- **Picture size:** the camera picture is now sized by the app to fit your screen, so it can no longer shrink into one
+  corner of a big black box after the camera restarts. If it ever does, tap **Camera** to reconnect.
+- **"Read it but didn't answer":** the app now tells you why, on screen under the status line, and plays a short
+  "skipped" cue (set it under Cues). Typical reasons: the AI ran out of room before its answer (raise **Max tokens**),
+  it showed working but no spoken part, or it was the same question as the last answer (press **Repeat**). The reason is
+  also saved in the capture log. Prompts that use `<WORK>…</WORK><SPEAK>…</SPEAK>` are now understood: only the
+  `<SPEAK>` part is read aloud.
+- **Back button:** the **← Back to main menu** button is at the very bottom of the show app.
+
 ### iPhone voice speed and the "dies the first time" fix (version 1.19)
 
 - **Speed:** open **Voices → iPhone voice** and drag **iPhone voice speed** (0.60–1.30×). The default is now **0.90×**,
