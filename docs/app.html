@@ -12,18 +12,18 @@
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <title>Card Assistant</title>
 <style>
-  :root { color-scheme: dark; --bg:#000; --fg:#f4f2ee; --mut:#98948c; --acc:#f2b54a; --on-acc:#1a1204; --ok:#7fdc94; --warn:#f2b54a;
+  :root { color-scheme: dark; --bg:#000; --fg:#f4f2ee; --mut:#98948c; --acc:#5aa9ff; --on-acc:#031330; --ok:#7fdc94; --warn:#8cc4ff;
           --bad:#ff6b5e; --card:#0e0e0d; --card2:#1a1918; --line:#242321; --state:#555;
-          --r-sm:10px; --r-md:14px; --r-lg:20px; --serif:ui-serif, "New York", Georgia, serif; }
+          --r-sm:10px; --r-md:14px; --r-lg:20px; --serif:-apple-system, system-ui, "Helvetica Neue", sans-serif; }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body { background:var(--bg); scroll-padding-top:90px; }
   body { margin:0; padding:0 14px calc(env(safe-area-inset-bottom) + 60px); color:var(--fg);
-         font:16px/1.4 -apple-system, system-ui, sans-serif; -webkit-font-smoothing:antialiased; }
+         font:16px/1.4 var(--serif); -webkit-font-smoothing:antialiased; }
   :focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
   /* status bar */
   #top { position:sticky; top:0; z-index:20; margin:0 -14px 14px; padding:calc(env(safe-area-inset-top) + 12px) 18px 12px;
          background:rgba(0,0,0,.88); -webkit-backdrop-filter:blur(16px); backdrop-filter:blur(16px); border-bottom:1px solid var(--line); }
-  #state { display:flex; align-items:center; gap:10px; font:600 22px/1.1 var(--serif); letter-spacing:-.01em; }
+  #state { display:flex; align-items:center; gap:10px; font:700 21px/1.1 var(--serif); letter-spacing:-.015em; }
   #dot { width:10px; height:10px; border-radius:50%; background:var(--state); flex:0 0 auto;
          box-shadow:0 0 0 4px color-mix(in srgb, var(--state) 22%, transparent); transition:background .3s, box-shadow .3s; }
   #sub { color:var(--mut); font-size:13px; margin-top:4px; min-height:16px; text-wrap:pretty; }
@@ -69,7 +69,7 @@
   #stage.on #video { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; }
   #stage:not(.on) #cropBox { display:none; }
   #placeholder { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; text-align:center;
-                 color:var(--mut); padding:20px; font:italic 17px/1.35 var(--serif); }
+                 color:var(--mut); padding:20px; font:500 16px/1.35 var(--serif); }
   #drawHint { position:absolute; top:10px; left:10px; right:10px; text-align:center; background:rgba(0,0,0,.75); color:var(--warn);
               border-radius:var(--r-sm); padding:6px; font-size:13px; display:none; pointer-events:none; }
   #stage.drawing #drawHint { display:block; }
@@ -90,14 +90,14 @@
   .controls button { margin:0; padding:14px 8px; font-size:16px; border-radius:var(--r-md); display:flex; flex-direction:column;
                      align-items:center; justify-content:center; gap:2px; line-height:1.2; }
   .controls button small { font-size:11.5px; font-weight:500; color:var(--mut); text-align:center; text-wrap:balance; }
-  #btnStart, #btnArm { grid-column:1 / -1; min-height:68px; font-size:19px; font-family:var(--serif); letter-spacing:.01em; }
-  .controls button.pri { background:var(--acc); color:var(--on-acc); border-color:var(--acc); } .controls button.pri small { color:#5a3f08; }
+  #btnStart, #btnArm { grid-column:1 / -1; min-height:68px; font-size:19px; letter-spacing:.01em; font-weight:700; }
+  .controls button.pri { background:var(--acc); color:var(--on-acc); border-color:var(--acc); } .controls button.pri small { color:#0b3470; }
   .controls button.armed { background:color-mix(in srgb, var(--ok) 16%, #000); color:var(--ok); border-color:color-mix(in srgb, var(--ok) 55%, transparent); }
   .controls button.armed small { color:#9cc9a6; }
   #btnArm:not(.armed):not(:disabled) { border-color:color-mix(in srgb, var(--acc) 60%, transparent); }
-  #btnStart.running, .controls button.running { min-height:40px; padding:6px; background:none; border-color:transparent; color:var(--ok); font:600 13px/1.2 -apple-system, system-ui, sans-serif;
+  #btnStart.running, .controls button.running { min-height:40px; padding:6px; background:none; border-color:transparent; color:var(--ok); font:600 13px/1.2 var(--serif);
                              flex-direction:row; gap:8px; letter-spacing:.06em; text-transform:uppercase; opacity:1; min-height:36px; }
-  .controls button.running small { font-family:-apple-system, system-ui, sans-serif; color:var(--mut); text-transform:none; letter-spacing:0; }
+  .controls button.running small { font-family:var(--serif); color:var(--mut); text-transform:none; letter-spacing:0; }
   .controls button.stop { grid-column:1 / -1; min-height:52px; background:none; color:var(--bad); border-color:color-mix(in srgb, var(--bad) 50%, transparent); }
   .controls button.stop small { color:#c9928c; }
   #resumeBox { margin:10px 0; padding:16px; border-radius:var(--r-md); background:#07140b; border:1px solid color-mix(in srgb, var(--ok) 50%, transparent); text-align:center; }
@@ -117,7 +117,7 @@
   /* last answer: set like a pull-quote */
   #answerCard { border-radius:24px; padding:18px; }
   #lastQ { color:var(--mut); font-size:14px; text-wrap:pretty; }
-  #lastA { font:500 21px/1.35 var(--serif); margin-top:8px; text-wrap:pretty; }
+  #lastA { font:600 20px/1.35 var(--serif); letter-spacing:-.01em; margin-top:8px; text-wrap:pretty; }
 
   .cuerow { display:grid; grid-template-columns:1fr 128px 44px; gap:8px; align-items:center; margin-top:8px; font-size:14px; }
   .cuerow select { padding:9px; font-size:15px; } .cuerow button { margin:0; padding:8px 0; }
@@ -135,7 +135,7 @@
   .asub { display:block; font-size:12px; font-weight:450; color:var(--mut); margin-top:2px; }
   .akey { display:block; font-size:12px; font-weight:600; color:var(--mut); margin-top:2px; }
   .ablock.moved { animation:amoved .5s ease-out; }
-  @keyframes amoved { from { background:rgba(242,181,74,.2); } to { background:#050505; } }
+  @keyframes amoved { from { background:rgba(90,169,255,.25); } to { background:#050505; } }
   .ablock.open { background:var(--card2); }
   .akey.ok { color:var(--ok); } .akey.no { color:var(--warn); }
   .amove button { margin:0 0 0 2px; padding:0; width:36px; min-height:44px; font-size:12px; border-radius:var(--r-sm); background:none; border-color:transparent; color:var(--mut); }
@@ -159,7 +159,7 @@
   #acOut { white-space:pre-wrap; word-break:break-word; margin:6px 0 0; }
   #lastA { white-space:pre-wrap; word-break:break-word; }
   #camLost { display:flex; flex-direction:column; gap:4px; text-align:center; margin-top:10px; padding:16px; border-radius:var(--r-md);
-             background:#140e00; border:1px solid color-mix(in srgb, var(--warn) 60%, transparent); color:var(--fg); cursor:pointer; font-size:15px; }
+             background:#07142b; border:1px solid color-mix(in srgb, var(--warn) 60%, transparent); color:var(--fg); cursor:pointer; font-size:15px; }
   #camLost b { font:600 18px var(--serif); color:var(--warn); } #camLost .small { font-size:12px; color:var(--mut); }
   .ahead { display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; }
   .ahead h2 { margin:0; } .ahead button { margin:0; padding:0 12px; min-height:36px; font-size:13px; background:none; }
@@ -168,7 +168,7 @@
   #reader .rbar { display:flex; justify-content:space-between; align-items:center; padding:calc(env(safe-area-inset-top) + 8px) 14px 8px; border-bottom:1px solid var(--line); }
   #reader .rbar button { margin:0 0 0 6px; }
   #rBody { flex:1; overflow-y:auto; -webkit-overflow-scrolling:touch; padding:18px 18px calc(env(safe-area-inset-bottom) + 40px); }
-  #rCard { color:var(--mut); font-size:16px; margin-bottom:12px; } #rAnswer { font:500 24px/1.4 var(--serif); white-space:pre-wrap; word-break:break-word; text-wrap:pretty; }
+  #rCard { color:var(--mut); font-size:16px; margin-bottom:12px; } #rAnswer { font:600 23px/1.4 var(--serif); white-space:pre-wrap; word-break:break-word; text-wrap:pretty; }
   #rRaw { white-space:pre-wrap; word-break:break-word; font-size:13px; color:var(--mut); }
   .bindrow { display:grid; grid-template-columns:1fr auto auto; gap:4px 8px; align-items:center; margin-top:10px; font-size:14px; }
   .bindrow span { grid-column:1 / -1; order:3; } .bindrow button { margin:0; padding:7px 12px; font-size:13px; }
