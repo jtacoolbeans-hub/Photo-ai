@@ -3,17 +3,17 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0c1d44">
+<meta name="theme-color" content="#1a408f">
 <title>Card Assistant</title>
 <style>
-  :root { color-scheme: dark; --bg:#0c1d44; --fg:#f2f6ff; --mut:#9db1d8; --acc:#6cb4ff; --on-acc:#04152e; --line:#2c4a8f; --card:#132b63;
-          --serif:-apple-system, system-ui, "Helvetica Neue", sans-serif; }
+  :root { color-scheme: dark; --bg:#1a408f; --fg:#f2f6ff; --mut:#bcd0f2; --acc:#9fd2ff; --on-acc:#0a2350; --line:#5b8ad6; --card:#245bb5;
+          --serif:ui-rounded, "SF Pro Rounded", -apple-system, system-ui, sans-serif; }
   * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
   html, body { background:var(--bg); }
-  body { background:linear-gradient(180deg,#112556 0%,#0c1d44 45%,#091535 100%) fixed; }
+  body { background:linear-gradient(180deg,#2253ad 0%,#1a408f 45%,#163a82 100%) fixed; }
   body { margin:0; min-height:100dvh; display:flex; flex-direction:column; justify-content:center;
          padding:calc(env(safe-area-inset-top) + 32px) 20px calc(env(safe-area-inset-bottom) + 32px);
-         color:var(--fg); font:16px/1.4 -apple-system, system-ui, sans-serif; -webkit-font-smoothing:antialiased; }
+         color:var(--fg); font:16px/1.4 var(--serif); -webkit-font-smoothing:antialiased; }
   main { width:100%; max-width:440px; margin:0 auto; }
   h1 { font:800 36px/1.05 var(--serif); letter-spacing:-.03em; margin:0 0 6px; text-wrap:balance; }
   .lede { color:var(--mut); font-size:15px; margin:0 0 28px; }
@@ -25,7 +25,7 @@
   a:active { transform:scale(.98); }
   a:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
   a.primary { min-height:88px; margin-bottom:22px; background:var(--acc); border-color:var(--acc); color:var(--on-acc); font:700 22px/1.15 var(--serif); }
-  a.primary small { color:#173b6e; font:500 13px/1.3 -apple-system, system-ui, sans-serif; margin-top:4px; }
+  a.primary small { color:#1d4a8f; font:500 13px/1.3 var(--serif); margin-top:4px; }
   a.primary::after { border-color:var(--on-acc); }
   h2 { font-size:11px; margin:0 4px 10px; color:var(--mut); text-transform:uppercase; letter-spacing:.12em; font-weight:600; }
   @media (prefers-reduced-motion: reduce) { a { transition:none; } }
