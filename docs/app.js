@@ -14,9 +14,9 @@
  */
 'use strict';
 
-const APP_VERSION = '1.21.0';
+const APP_VERSION = '1.22.0';
 const MIN_WORKER_VERSION = 5;
-const RECOMMENDED_WORKER_VERSION = 11; // 11 = Claude, Groq and Gemini in the order you choose
+const RECOMMENDED_WORKER_VERSION = 12; // 12 = several keys per provider + Groq-timeout crash fix; 11 = Claude, Groq and Gemini in the order you choose
 
 // The first version of the prompt. Phones that saved it get the new one automatically.
 const OLD_PROMPT_V1 =
@@ -131,7 +131,8 @@ const DEFAULTS = {
   maxSide: 2048, jpegQuality: 85,
   timeoutSec: 8, stallLine: 'Great question. Give me just a second with that one.',
   lateAnswer: true, lateSec: 15, retryNone: 1,
-  voiceURI: '', deviceRate: 0.9, toneVol: 0.3, speakQuestion: false, thinkTicks: true,
+  voiceURI: '', deviceRate: 0.9, toneVol: 0.3, voiceVol: 1, sayReason: true, softFloor: 25,
+  schedOn: false, schedStart: '19:00', schedStop: '22:00', schedDays: [1, 1, 1, 1, 1, 1, 1], schedArm: true, speakQuestion: false, thinkTicks: true,
   btnSingle: 'toggle', btnDouble: 'capture', btnTriple: 'repeat', autoArm: false, keyboard: true, gamepad: true, binds: {}, sayReady: true, pressOverrides: true,
   camId: '', res: '1920x1440', camFps: 15, zoom: null, torch: false,
   useCrop: true, crop: { x: 0.1, y: 0.15, w: 0.8, h: 0.7 },
@@ -281,6 +282,18 @@ const CUES = [['start', 'App started'], ['ready', 'Armed'], ['disarmed', 'Disarm
 // iPhone Safari has no web vibration. Where a browser does (e.g. Android), "Vibrate" cues work.
 const CAN_VIBRATE = typeof navigator.vibrate === 'function';
 const VIBES = { start: [80], ready: [40, 40, 40], disarmed: [120], captured: [30], thinking: [15], answer: [60, 40, 60], failed: [200, 80, 200] };
+// App volume (on top of the phone's own volume): keys / controller / the − + buttons change it.
+const vol = () => Math.min(1, Math.max(0.05, +S.voiceVol || 1));
+let masterG = null;
+function masterGain() { const c = audioCtx(); if (!masterG || masterG.context !== c) { masterG = c.createGain(); masterG.connect(c.destination); } masterG.gain.value = vol(); return masterG; }
+function showVol() { const r = $('volRange'), t = $('volTxt'); if (r) r.value = Math.round(vol() * 100); if (t) t.textContent = 'Volume ' + Math.round(vol() * 100) + '%'; }
+function setVol(v, why = '') {
+  S.voiceVol = Math.min(1, Math.max(0.1, Math.round(v * 20) / 20)); saveSettings(); showVol();
+  if (masterG) masterG.gain.value = vol();
+  skipNote = 'Volume ' + Math.round(vol() * 100) + '%'; skipNoteAt = Date.now(); setSub(); sev('volume ' + Math.round(vol() * 100) + '% ' + why);
+  if (!speaking && actx) beepNow('captured'); // a quick blip at the new level (it is not played over speech)
+}
+const stepVol = (d) => setVol(vol() + d * 0.1, '(button/key)');
 function tone(name) {
   let mode = S['cue_' + name] || 'tone';
   if (!CAN_VIBRATE && (mode === 'vibrate' || mode === 'both')) mode = 'tone';
@@ -300,7 +313,7 @@ function beepNow(name) {
         const o = c.createOscillator(), g = c.createGain();
         o.type = name === 'failed' ? 'triangle' : 'sine'; o.frequency.value = f;
         g.gain.setValueAtTime(0.0001, t);
-        g.gain.exponentialRampToValueAtTime(Math.max(0.001, S.toneVol), t + 0.01);
+        g.gain.exponentialRampToValueAtTime(Math.max(0.001, S.toneVol * vol()), t + 0.01);
         g.gain.exponentialRampToValueAtTime(0.0001, t + d);
         o.connect(g).connect(c.destination); o.start(t); o.stop(t + d + 0.02);
       }
@@ -577,7 +590,7 @@ function speakDeviceNow(text, opts = {}) {
       const v = speechSynthesis.getVoices().find((x) => x.voiceURI === S.voiceURI);
       if (v) u.voice = v;
       u.lang = (v && v.lang) || 'en-US';
-      u.rate = devRate(); u.volume = opts.volume == null ? 1 : opts.volume;
+      u.rate = devRate(); u.volume = (opts.volume == null ? 1 : opts.volume) * vol();
       const short = '"' + text.slice(0, 24) + (text.length > 24 ? '…"' : '"');
       u.onstart = () => { if (cur !== u) return; started = true; lastB = Date.now(); sev('voice started ' + short); if (/not starting/.test(speechNote)) speechNote = ''; clearTimeout(kick); };
       u.onboundary = (e) => { if (cur !== u) return; gotB = true; lastB = Date.now(); spoke = e.charIndex || 0; };
@@ -871,7 +884,7 @@ async function playJob(job, more = false, ep = speechEpoch) {
       const ch = job.chunks[i++];
       const b = c.createBuffer(1, ch.data.length, ch.rate);
       b.getChannelData(0).set(ch.data);
-      const src = c.createBufferSource(); src.buffer = b; src.connect(c.destination);
+      const src = c.createBufferSource(); src.buffer = b; src.connect(masterGain());
       liveSources.add(src); src.onended = () => liveSources.delete(src);
       if (!any) t = Math.max(c.currentTime + 0.05, voiceClock); else if (t < c.currentTime + 0.01) t = c.currentTime + 0.01;
       src.start(t); t += b.duration;
@@ -895,7 +908,7 @@ async function playJob(job, more = false, ep = speechEpoch) {
 function prewarmVoice() { // make the short fixed lines in advance (once ever: they are then kept on the phone)
   if (!netVoice() || voiceOrder()[0] === 'device') return; // the iPhone voice is instant and free: nothing to prepare
   const eng = voiceOrder().find((e) => e !== 'device'); if (!eng) return;
-  voiceJob(S.stallLine, { engine: eng, stream: false });
+  if (!S.sayReason) voiceJob(S.stallLine, { engine: eng, stream: false });
   if (isParallel(eng)) for (let n = 1; n <= 6; n++) voiceJob('Number ' + n + '.', { engine: eng }); // Gemini: too few free requests to spare
 }
 
@@ -1432,7 +1445,7 @@ function thumbOf(canvas, max = 480) {
 // phase: 'idle' (disarmed) | 'watch' | 'collect' | 'busy' (thinking/speaking)
 let running = false, armed = false, phase = 'idle';
 let stillCount = 0, collect = null, needChange = false, nextAutoAt = 0, noneRetries = 0;
-let movedWhileBusy = false, skipNote = '', skipNoteAt = 0, readNote = '', softSince = 0, readCount = 0;
+let lastBlurCue = 0, movedWhileBusy = false, skipNote = '', skipNoteAt = 0, readNote = '', softSince = 0, readCount = 0;
 let lastMotion = 0, lastSharp = 0, checks = 0, checksAt = performance.now(), fpsShown = 0;
 let last = { q: '', a: '', text: '' };
 let loopTimer = null;
@@ -1498,7 +1511,13 @@ function tick() {
           // then send it anyway: a nearly blank card or a card with one word has few sharp edges but still counts.
           const waited = softSince ? Date.now() - softSince : 0;
           if (!softSince) softSince = Date.now();
-          if (waited >= (+S.focusWaitSec || 0) * 1000) { softSince = 0; c.soft = true; phase = 'busy'; handleCapture(c); }
+          const floor = Math.min(+S.softFloor || 0, (+S.sharpMin || 0) * 0.6); // never send a picture blurrier than this: it only wastes a request and gets "please reposition"
+          if (waited >= (+S.focusWaitSec || 0) * 1000 && c.best < floor) {
+            skipNote = 'Too blurry to send (sharpness ' + Math.round(c.best) + ', needs at least ' + Math.round(floor) + ') — hold it steadier, closer or in better light'; skipNoteAt = Date.now();
+            if (Date.now() - lastBlurCue > 6000) { lastBlurCue = Date.now(); sev('not sent: too blurry (' + Math.round(c.best) + ' < ' + Math.round(floor) + ')'); tone('skipped'); }
+            phase = 'watch'; stillCount = S.stillFrames;
+          }
+          else if (waited >= (+S.focusWaitSec || 0) * 1000) { softSince = 0; c.soft = true; phase = 'busy'; handleCapture(c); }
           else {
             skipNote = 'Page found — waiting for focus (sharpness ' + Math.round(c.best) + ', target ' + S.sharpMin + ')'; skipNoteAt = Date.now();
             phase = 'watch'; stillCount = S.stillFrames; // come straight back for another look
@@ -1551,7 +1570,7 @@ async function handleCapture(c) {
     if (my !== capEpoch) return; // STOP was pressed: it has already tidied up
     logCapture({ t: Date.now(), trigger: c.source, status: 'fail', sharp: Math.round(c.best), motion: +(c.motion || 0).toFixed(1),
                  error: 'App error: ' + e.message, reply: '', latencyMs: 0 });
-    try { await tone('failed'); await speak(S.stallLine); } catch {}
+    try { await tone('failed'); await speak(S.sayReason ? 'The app had an error.' : S.stallLine); } catch {}
     finish(true);
   }
 }
@@ -1608,7 +1627,8 @@ async function runCapture(c, my) {
     if (gone()) return;
     stalled = true; clearInterval(ticker); ticker = null;
     setState('stalling');
-    await tone('failed'); speak(S.stallLine);
+    skipNote = 'Waiting on the AI for over ' + (+S.timeoutSec || 8) + ' s' + (Date.now() - recentIssue.at < 120000 && recentIssue.show ? ' — ' + recentIssue.show : ''); skipNoteAt = Date.now(); setSub();
+    await tone('failed'); speak(stallSay());
   }, (+S.timeoutSec || 8) * 1000);
   capTimers = [stallTimer, ticker];
 
@@ -1620,15 +1640,18 @@ async function runCapture(c, my) {
   entry.latencyMs = Math.round(performance.now() - t0);
   entry.geminiMs = res.geminiMs; entry.model = res.model || ''; entry.attempts = res.attempts;
   entry.reply = res.text || ''; entry.error = res.error || ''; entry.finish = res.finishReason || '';
+  const iss = noteIssue(res); if (iss.show) entry.issue = iss.show;
+  let failLine = S.stallLine;
 
   const parsed = res.ok ? parseReply(res.text) : null;
   let next; // what to do once the entry is logged
   readNote = !res.ok && isQuota(res.error) ? 'Card reading: ' + friendlyError(res.error) + ' — add more models or turn on billing' : '';
-  if (!res.ok) { entry.status = 'fail'; next = 'stall'; }
+  if (!res.ok) { entry.status = 'fail'; next = 'stall'; failLine = S.sayReason ? (iss.say || 'The AI did not answer.') : S.stallLine; skipNote = iss.show || friendlyError(res.error || 'No answer'); skipNoteAt = Date.now(); }
+  else if (iss.kind === 'rate') { skipNote = iss.show; skipNoteAt = Date.now(); }
   else if (!parsed) {
     const why = replyWhy(res.text, res.finishReason); entry.why = why;
     if (c.source === 'auto' && noneRetries < (+S.retryNone || 0) && !stalled) { entry.status = 'none-retry'; next = 'retry'; skipNote = 'Card read but nothing to say — ' + why + ' · trying once more'; }
-    else { entry.status = 'none'; next = 'stall'; skipNote = 'Card read but nothing to say — ' + why; }
+    else { entry.status = 'none'; next = 'stall'; skipNote = 'Card read but nothing to say — ' + why; failLine = S.sayReason ? 'Nothing to say: ' + why.replace(/\s*\([^)]*\)/g, '') + '.' : S.stallLine; }
     skipNoteAt = Date.now(); sev('skipped: ' + why + ' (finish ' + (res.finishReason || '?') + ')');
   } else if (c.source === 'auto' && parsed.q && parsed.q === last.q && !stalled) {
     entry.status = 'duplicate'; next = 'skip'; entry.why = 'same question as the last answer';
@@ -1643,7 +1666,7 @@ async function runCapture(c, my) {
   showLast(entry);
 
   if (next === 'retry') { noneRetries++; await tone('skipped'); if (gone()) return; setSub(); finish(false, true); } // try again with the next still window
-  else if (next === 'stall') { if (!stalled) { await tone('failed'); if (gone()) return; await speak(S.stallLine); } if (!gone()) finish(true); }
+  else if (next === 'stall') { if (!stalled || S.sayReason) { await tone('failed'); if (gone()) return; await speak(failLine); } if (!gone()) finish(true); }
   else if (next === 'skip') { await tone('skipped'); if (gone()) return; setSub(); finish(true); }
   else {
     await speechChain; // let the stall line finish first
@@ -1675,6 +1698,30 @@ function replyWhy(text, finish) { // why a reply had nothing to say, in plain wo
   if (/<SPEAK>/i.test(t)) return 'the AI left its spoken answer empty';
   if (/^\W*NONE/i.test(t.trim())) return 'no question found on the card';
   return 'the reply had no answer in it';
+}
+// What actually went wrong, in plain words, from the error and the Worker's list of attempts.
+function issueOf(res) {
+  const att = res.attempts || [], err = String(res.error || '');
+  const who = (a) => /^groq/i.test(a.model) ? 'Groq' : /^claude/i.test(a.model) ? 'Claude' : 'Gemini';
+  const limited = [...new Set(att.filter((a) => a.status === 429 || isQuota(a.error)).map(who))];
+  const refused = [...new Set(att.filter((a) => a.status === 401 || a.status === 403).map(who))];
+  const slow = att.some((a) => a.status === 504) || /timed out/i.test(err);
+  const m = /(?:try again|retry) in ([\d.]+)\s*(ms|s|m)/i.exec(att.map((a) => a.error || '').join(' ') + ' ' + err);
+  const wait = m ? ' Try again in ' + Math.max(1, Math.round(parseFloat(m[1]) * (m[2] === 'm' ? 60 : m[2] === 'ms' ? 0.001 : 1))) + ' seconds.' : '';
+  const keyN = (a) => (a.key ? ' (key ' + a.key + ')' : '');
+  if (!res.ok && /^Network error|Bad reply from Worker|Could not reach the Worker/i.test(err)) return { kind: 'network', say: "I couldn't reach the server. Check the connection.", show: 'Network problem: the phone could not reach the Worker (' + err.replace(/^Network error: /, '') + ') — Wi-Fi / signal dropped or iOS cut the connection' };
+  if (limited.length) return { kind: 'rate', say: 'Rate limit on ' + limited.join(' and ') + '.' + (res.ok ? '' : wait || ' Wait a moment.'), show: 'Rate limit: ' + att.filter((a) => a.status === 429 || isQuota(a.error)).map((a) => who(a) + keyN(a)).join(', ') + ' hit its limit' + (res.ok ? ' — another one answered' : '') + wait };
+  if (refused.length) return { kind: 'auth', say: refused.join(' and ') + ' rejected the key.', show: refused.join(' and ') + ' rejected its key — check the secret in Cloudflare' };
+  if (slow) return { kind: 'slow', say: 'The AI was too slow.', show: 'The AI took too long (' + att.filter((a) => a.status === 504).map(who).join(', ') + ' timed out) — lower Reasoning, or add a faster answerer' };
+  if (/declined|refus/i.test(err)) return { kind: 'refused', say: 'The AI declined this card.', show: err };
+  if (err) return { kind: 'other', say: 'The AI had an error.', show: friendlyError(err) };
+  return { kind: 'none', say: '', show: '' };
+}
+let recentIssue = { say: '', show: '', at: 0 };
+function noteIssue(res) { const i = issueOf(res); if (i.kind !== 'none' && i.kind !== 'other') { recentIssue = { ...i, at: Date.now() }; sev('issue: ' + i.show); } return i; }
+function stallSay() { // spoken when an answer is slow: say what is going on, not a canned line
+  if (!S.sayReason) return S.stallLine;
+  return Date.now() - recentIssue.at < 120000 && recentIssue.say ? recentIssue.say.replace(/ Try again.*$| Wait a moment\.$/, '') + ' Still trying.' : 'Still waiting for the answer.';
 }
 function parseReply(text) {
   text = String(text || '').trim();
@@ -1760,16 +1807,23 @@ async function callWorker(dataUrl, timeoutMs, outer) {
   const timer = setTimeout(() => ctrl.abort(), timeoutMs + 1500);
   if (outer) outer.signal.addEventListener('abort', () => ctrl.abort());
   const groqModels = String(S.groqModels || '').split(',').map((m) => m.trim()).filter(Boolean);
+  const t0 = Date.now();
+  const payload = JSON.stringify({ image: dataUrl, prompt: S.prompt + (S.allItems ? '' : '\n\nOnly handle the FIRST item on the card, nearest the top.') + (S.style && S.style.trim() ? '\n\nExtra instructions from the performer: ' + S.style.trim() : ''), models, generationConfig, timeoutMs, answerers: answerers(), groq, claude, ...(claudeModels.length ? { claudeModels } : {}), ...(groqModels.length ? { groqModels } : {}) });
   try {
-    const r = await fetch(S.workerUrl.trim().replace(/\/$/, ''), {
-      method: 'POST', signal: ctrl.signal,
-      headers: { 'Content-Type': 'application/json', 'X-App-Token': S.token.trim() },
-      body: JSON.stringify({ image: dataUrl, prompt: S.prompt + (S.allItems ? '' : '\n\nOnly handle the FIRST item on the card, nearest the top.') + (S.style && S.style.trim() ? '\n\nExtra instructions from the performer: ' + S.style.trim() : ''), models, generationConfig, timeoutMs, answerers: answerers(), groq, claude, ...(claudeModels.length ? { claudeModels } : {}), ...(groqModels.length ? { groqModels } : {}) }),
-    });
-    const j = await r.json().catch(() => ({ error: 'Bad reply from Worker (HTTP ' + r.status + ')' }));
-    return { ...j, ok: r.ok && !j.error };
-  } catch (e) {
-    return { ok: false, cancelled: !!(outer && outer.signal.aborted), error: e.name === 'AbortError' ? (outer && outer.signal.aborted ? 'Stopped' : 'Timed out') : 'Network error: ' + e.message };
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const r = await fetch(S.workerUrl.trim().replace(/\/$/, ''), { method: 'POST', signal: ctrl.signal, headers: { 'Content-Type': 'application/json', 'X-App-Token': S.token.trim() }, body: payload });
+        const j = await r.json().catch(() => ({ error: 'Bad reply from Worker (HTTP ' + r.status + ')' }));
+        return { ...j, ok: r.ok && !j.error };
+      } catch (e) {
+        if (e.name === 'AbortError') return { ok: false, cancelled: !!(outer && outer.signal.aborted), error: outer && outer.signal.aborted ? 'Stopped' : 'Timed out' };
+        const secs = ((Date.now() - t0) / 1000).toFixed(1);
+        sev('Worker request failed: "' + e.message + '" after ' + secs + ' s · online ' + navigator.onLine + (attempt === 0 ? ' · trying once more' : ''));
+        // Safari says "Load failed" when the connection dropped or went stale: one quick retry usually works
+        if (attempt === 0 && Date.now() - t0 < timeoutMs * 0.5 && !(outer && outer.signal.aborted)) { await sleep(500); continue; }
+        return { ok: false, error: 'Network error: ' + e.message + ' (after ' + secs + ' s' + (navigator.onLine ? '' : ', phone is offline') + ')' };
+      }
+    }
   } finally { clearTimeout(timer); }
 }
 
@@ -2070,6 +2124,7 @@ $('btnTestConn').onclick = async () => {
       ((j.version || 1) < MIN_WORKER_VERSION ? '❌ Cloudflare voice needs the new Worker code first' : j.ai ? '✅ Cloudflare voice connected' : '❌ Cloudflare voice not connected — add a Workers AI binding (see README)'),
       ((j.version || 1) < 11 ? '❌ Claude needs the newest Worker code (proxy.js v11) — paste it into Cloudflare' : j.claude ? '✅ Claude key stored' : 'ℹ Claude not set up (add an ANTHROPIC_API_KEY secret, see README)'),
       ((j.version || 1) < 9 ? '❌ Groq needs the newest Worker code' : j.groq ? '✅ Groq key stored' : 'ℹ Groq not set up (add a GROQ_API_KEY secret, see README)'),
+      (j.keys ? 'ℹ Keys in the Worker — Groq: ' + j.keys.groq + ', Gemini: ' + j.keys.gemini + ', Claude: ' + j.keys.claude + (j.keys.groq < 2 ? ' (add GROQ_API_KEY_2 for an automatic backup key)' : '') : ((j.version || 1) < 12 ? 'ℹ Worker v' + j.version + ': paste the newest proxy.js to use several keys per provider and fix the "Load failed" crash' : '')),
       '➜ Answer order: ' + (answerers().map((w) => ({ claude: 'Claude', groq: 'Groq', gemini: 'Gemini' })[w] + (({ claude: j.claude, groq: j.groq, gemini: j.hasKey })[w] ? '' : ' (no key, skipped)')).join(' → ') || 'everything is switched off!'),
       (j.dg ? '✅ Deepgram voice set up' : (j.version || 1) >= 8 ? 'ℹ Deepgram voice not set up (optional, free credit: see the README)' : ''),
       ((j.version || 1) >= MIN_WORKER_VERSION && (j.version || 1) < RECOMMENDED_WORKER_VERSION ? '⚠ Worker v' + j.version + ' — paste the newest proxy.js (Deepgram voice, cheaper Cloudflare voice, more Gemini voice models)' : ''),
@@ -2081,17 +2136,17 @@ $('btnTestConn').onclick = async () => {
 // ---------------------------------------------------------------- keyboard / Bluetooth clicker
 // Page-turner clickers and keyboards just send ordinary keys. Space/Enter act like a single earbud
 // press, →/Page Down like a double press, ←/Page Up like a triple press (so they follow your
-// "Earbud buttons" choices). Letters are fixed: A arm/disarm, C capture, R repeat, S show mode, K camera.
+// "Earbud buttons" choices). Letters are fixed: A arm/disarm, C capture, R repeat, X/Z stop; ↑/+ and ↓/− change the volume.
 const KEY_PRESS = { ' ': 'single', Enter: 'single', ArrowRight: 'double', PageDown: 'double', n: 'double',
                     ArrowLeft: 'triple', PageUp: 'triple', p: 'triple' };
 function keyAction(k) {
+  if (k === 'ArrowUp' || k === '+' || k === '=') return () => stepVol(1);
+  if (k === 'ArrowDown' || k === '-' || k === '_') return () => stepVol(-1);
   if (!running) return (k === ' ' || k === 'Enter' || k === 's') ? () => $('btnStart').click() : null;
   if (KEY_PRESS[k]) { const a = { single: S.btnSingle, double: S.btnDouble, triple: S.btnTriple }[KEY_PRESS[k]]; return () => doAction(a, 'key-' + (k === ' ' ? 'space' : k.toLowerCase())); }
   if (k === 'a') return () => setArmed(!armed);
   if (k === 'c') return () => forceCapture('key-c');
   if (k === 'r') return repeatLast;
-  if (k === 's') return () => setShowMode(!document.body.classList.contains('showmode'));
-  if (k === 'k') return () => restartCamera('manual');
   if (k === 'x' || k === 'Backspace') return () => stopCurrent('key-' + k.toLowerCase());
   if (k === 'z') return () => stopCurrent('key-z', true);
   if (k === 'Escape') return () => { if (!$('reader').hidden) closeReader(); else setShowMode(false); };
@@ -2122,8 +2177,8 @@ document.addEventListener('keyup', (e) => {
 // support). Both work the same: tap Learn, press the button, and it is remembered.
 const BIND_ACTIONS = [['toggle', 'Auto reads on / pause'], ['capture', 'Capture now (overrides auto)'], ['repeat', 'Repeat last answer'],
                       ['stop', 'Stop / reset (silence, unfreeze)'], ['stopPause', 'Stop + pause auto reads'],
-                      ['show', 'Show mode on / off'], ['camera', 'Restart camera']];
-const PAD_DEFAULTS = { 'g:b0': 'toggle', 'g:b1': 'capture', 'g:b3': 'repeat' }; // standard layout: A, B, Y
+                      ['volUp', 'Volume up'], ['volDown', 'Volume down']];
+const PAD_DEFAULTS = { 'g:b0': 'toggle', 'g:b1': 'capture', 'g:b3': 'repeat', 'g:b12': 'volUp', 'g:b13': 'volDown' }; // standard layout: A, B, Y, D-pad up / down
 let learning = null, learnTimer = null, padPrev = null, padName = '';
 function bindLabel(b) {
   if (b.startsWith('k:')) return 'Key ' + b.slice(2);
@@ -2132,6 +2187,8 @@ function bindLabel(b) {
 }
 function boundAction(b) { for (const [k] of BIND_ACTIONS) if ((S.binds[k] || []).includes(b)) return k; return null; }
 function runBound(action) {
+  if (action === 'volUp') return stepVol(1);
+  if (action === 'volDown') return stepVol(-1);
   if (!running) { if (action === 'toggle') $('btnStart').click(); return; }
   if (action === 'toggle') setArmed(!armed);
   else if (action === 'capture') forceCapture('bound');
@@ -2354,6 +2411,90 @@ $('btnBack').onclick = () => {
   try { speechSynthesis.cancel(); } catch {}
   location.href = 'index.html';
 };
+// ---------------------------------------------------------------- end a session (camera off) + the schedule
+const START_HTML = $('btnStart').innerHTML;
+function stopApp(why = 'manual') {
+  if (!running) return;
+  sev('session ended: ' + why);
+  stopCurrent('end session (' + why + ')', true);
+  running = false; armed = false; phase = 'idle'; clearTimeout(loopTimer);
+  try { if (stream) stream.getTracks().forEach((t) => t.stop()); } catch {}
+  stream = null; track = null; try { video.srcObject = null; } catch {}
+  if (!S.schedOn) { try { if (wakeLock) wakeLock.release(); } catch {} wakeLock = null; } // with a schedule the screen stays on so the start time can fire
+  try { localStorage.removeItem(RESUME_KEY); } catch {}
+  ['btnArm', 'btnForce', 'btnRepeat', 'btnStop', 'btnShow', 'btnCam'].forEach((id) => { $(id).disabled = true; });
+  $('btnStart').disabled = false; $('btnStart').innerHTML = START_HTML; $('btnStart').classList.add('pri'); $('btnStart').classList.remove('running');
+  $('stage').classList.remove('on'); $('stage').style.width = $('stage').style.height = ''; stageFit = ''; $('placeholder').style.display = '';
+  setShowMode(false); camNote = ''; showCamLost(false); camLost = false; clearTimeout(retryTimer);
+  $('btnArm').innerHTML = '▶ AUTO<small>auto reads paused — tap to start</small>'; $('btnArm').classList.remove('armed');
+  $('sub').textContent = why.startsWith('schedule') ? 'Schedule ended — camera off.' : 'Session ended — camera off. Tap START to begin.';
+  renderState();
+}
+$('btnEnd').onclick = () => { const sl = schedSlot(); if (sl && sl.in) schedDone = sl.start; stopApp('manual'); schedInfoNow(); };
+function parseHM(x) { const m = /^(\d{1,2}):(\d{2})$/.exec(x || ''); return m ? (+m[1]) * 60 + (+m[2]) : null; }
+function schedSlot(now = new Date()) { // are we inside a start–stop slot? (also handles slots that run past midnight)
+  const a = parseHM(S.schedStart), b = parseHM(S.schedStop); if (a == null || b == null || a === b) return null;
+  const days = S.schedDays || [1, 1, 1, 1, 1, 1, 1], ms = now.getTime();
+  for (const back of [0, 1]) {
+    const d = new Date(now); d.setDate(d.getDate() - back); d.setHours(0, 0, 0, 0);
+    if (!days[d.getDay()]) continue;
+    const start = d.getTime() + a * 60000; let end = d.getTime() + b * 60000; if (b <= a) end += 86400000;
+    if (ms >= start && ms < end) return { in: true, start, end };
+  }
+  for (let fwd = 0; fwd < 8; fwd++) {
+    const d = new Date(now); d.setDate(d.getDate() + fwd); d.setHours(0, 0, 0, 0);
+    if (!days[d.getDay()]) continue;
+    const start = d.getTime() + a * 60000; if (start > ms) return { in: false, next: start };
+  }
+  return null;
+}
+const fmtIn = (ms) => { const m = Math.max(0, Math.round(ms / 60000)); return m >= 60 ? Math.floor(m / 60) + ' h ' + (m % 60) + ' min' : m + ' min'; };
+const hm = (ms) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+let schedDone = 0, schedWasIn = null, schedTries = 0, schedNextTry = 0, schedBusy = false;
+function schedInfoNow() {
+  const el = $('schedInfo'); if (!el) return;
+  if (!S.schedOn) { el.textContent = 'Schedule is off.'; return; }
+  const sl = schedSlot(); if (!sl) { el.textContent = 'Choose a start and stop time (they must differ) and at least one day.'; return; }
+  el.textContent = sl.in
+    ? (running ? '▶ Running by schedule until ' + hm(sl.end) + ' (in ' + fmtIn(sl.end - Date.now()) + ').' : (schedDone === sl.start ? 'Ended early — it will start again at the next slot.' : 'In the slot until ' + hm(sl.end) + ' — starting…' + (schedTries ? ' (try ' + schedTries + ')' : '')))
+    : 'Next start ' + new Date(sl.next).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }) + ' (in ' + fmtIn(sl.next - Date.now()) + '). Keep the app open, the screen on and the phone plugged in.';
+}
+async function schedTick() {
+  if (!S.schedOn) { schedWasIn = null; schedInfoNow(); return; }
+  if (!wakeLock && !document.hidden) requestWakeLock(); // the screen has to stay on, or iOS freezes this page and the timer never fires
+  const sl = schedSlot(); if (!sl) { schedInfoNow(); return; }
+  if (sl.in) {
+    if (!running && !schedBusy && schedDone !== sl.start && !document.hidden && Date.now() >= schedNextTry) {
+      schedBusy = true; schedTries++; sev('schedule: starting (try ' + schedTries + ')');
+      resumeArmed = !!S.schedArm; $('btnStart').click();
+      await sleep(6000); schedBusy = false;
+      if (running) { schedTries = 0; sev('schedule: started'); }
+      else { resumeArmed = false; schedNextTry = Date.now() + (schedTries < 4 ? 15000 : 60000); $('sub').textContent = 'Schedule could not start the camera (' + (camNote || $('sub').textContent) + ') — tap START once'; }
+    }
+  } else if (schedWasIn === true && running) { sev('schedule: slot over'); stopApp('schedule ended'); }
+  if (!sl.in) schedTries = 0;
+  schedWasIn = sl.in; schedInfoNow();
+}
+setInterval(() => { schedTick().catch(() => {}); }, 5000);
+function buildSchedDays() {
+  const box = $('schedDays'); if (!box) return; box.innerHTML = '';
+  ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].forEach((n, i) => {
+    const l = document.createElement('label'); l.className = 'day';
+    const c = document.createElement('input'); c.type = 'checkbox'; c.checked = !!(S.schedDays || [])[i];
+    c.onchange = () => { S.schedDays = [0, 1, 2, 3, 4, 5, 6].map((j) => (j === i ? (c.checked ? 1 : 0) : ((S.schedDays || [])[j] ? 1 : 0))); saveSettings(); schedInfoNow(); };
+    l.append(c, document.createTextNode(n)); box.appendChild(l);
+  });
+}
+// iOS only lets a page play sound after you have touched it once: any tap or key while the schedule is on does that quietly
+(function schedUnlock() {
+  const go = () => { if (!S.schedOn || running) return; try { audioCtx(); unlockSpeech(); setupMediaSession(); sev('schedule: sound unlocked by a tap'); } catch {} document.removeEventListener('pointerdown', go, true); document.removeEventListener('keydown', go, true); };
+  document.addEventListener('pointerdown', go, true); document.addEventListener('keydown', go, true);
+})();
+function wireVolume() {
+  showVol();
+  $('btnVolUp').onclick = () => stepVol(1); $('btnVolDn').onclick = () => stepVol(-1);
+  $('volRange').oninput = (e) => setVol((+e.target.value) / 100, '(slider)');
+}
 function wireDeviceSpeed() {
   const r = $('devRate'), l = $('devRateVal'); if (!r) return;
   r.value = S.deviceRate; const show = () => { l.textContent = (+r.value).toFixed(2) + '×' + (+r.value < 0.85 ? ' slow' : +r.value > 1.0 ? ' fast' : ''); };
@@ -2371,7 +2512,7 @@ function init() {
   updateSpeechInfo();
   speechSynthesis.addEventListener && speechSynthesis.addEventListener('voiceschanged', updateSpeechInfo);
   bindSettings();
-  wireDeviceSpeed();
+  wireDeviceSpeed(); wireVolume(); buildSchedDays(); schedInfoNow();
   syncPreset();
   drawCropBox();
   loadVoices();

@@ -288,6 +288,37 @@ tens of thousands of answers — check the amount on their sign-up page). It is 
 **Gemini voice** now accepts several models (comma-separated under **Gemini voice model**): each model has its own free
 quota, and when one is used up the next is tried.
 
+### Backup keys, schedule, volume, real reasons (app 1.22 + Worker v12)
+
+**Update the Worker first** (Cloudflare → your Worker → Edit code → paste the new `worker/proxy.js` → Deploy). Test
+connection should then say *Worker v12*.
+
+- **The "Network error: Load failed" bug:** in Worker v11, whenever Groq was slow enough to be cut off (or could not be
+  reached) the Worker itself crashed, and Safari reports a crashed Worker as just "Load failed". Fixed in v12: a Groq
+  timeout now moves on to the next answerer, and any other unexpected error comes back as a readable message. The app
+  also retries once by itself if the connection drops.
+- **Several keys per provider (automatic backup key):** in Cloudflare → Worker → **Settings → Variables and Secrets**
+  add more **Secrets** named `GROQ_API_KEY_2`, `GROQ_API_KEY_3` … (up to 9), and the same for `GEMINI_API_KEY_2…` and
+  `ANTHROPIC_API_KEY_2…`. Or put several keys in the one `GROQ_API_KEY` secret separated by commas. Make the second Groq
+  key in a **different Groq account/organisation**, because the free limits are per organisation. When key 1 is rate
+  limited (429) or refused, the Worker tries key 2 *before* moving on to Gemini, and remembers for a minute which key was
+  limited so the next card goes straight to the working one. **Test connection** shows how many keys each provider has.
+- **Schedule:** *Schedule (auto start & stop)* — pick a start time, a stop time and the days. The app starts the camera
+  and auto reads at the start time and turns the camera off at the stop time. iOS cannot open a closed web page, so the
+  app must stay open with the screen on (it holds the screen awake while a schedule is on) and the phone plugged in; tap
+  once anywhere after opening it so iOS allows sound. To avoid the camera question: Safari **aA → Website Settings →
+  Camera → Allow**. **End session now** turns the camera off by hand and the schedule will not restart that slot.
+- **Volume:** the **− / slider / +** row under the buttons, **↑ / ↓** (or **+ / −**) on a keyboard, and the 8BitDo d-pad
+  up/down (gamepad mode) change the app's volume. The two rows in *Your own buttons* that used to be *Show mode* and
+  *Restart camera* are now **Volume up** and **Volume down** (use Learn to put them on any buttons). Show mode is still the
+  **Show** button, and **Camera** restarts the camera. This volume sits on top of the phone's own volume.
+- **Real reasons instead of "Great question, give me a second":** with *Say the real reason* on (Timeout & stall line),
+  the spoken line and the on-screen note say what happened: "Rate limit on Groq", "The AI was too slow", "I couldn't reach
+  the server", "A key was rejected"… When Groq key 1 is limited but another answers, it only shows a note.
+- **Blur limiter:** *Detection → Never send a picture blurrier than…* (default 25). A soft picture below that is held
+  back (it used to be sent after the focus wait and often came back "please reposition the page"), you get the skipped
+  cue and a note saying why. Pressing CAPTURE NOW still sends whatever is in view.
+
 ### Every question read, worked solutions, shrunk picture (version 1.21)
 
 - **Bug fixed:** with a `<WORK>…</WORK><SPEAK>…</SPEAK>` prompt that gives one block per question, 1.20 read only the

@@ -48,7 +48,7 @@
  *     cfModel may be one model or a comma-separated list; retired/missing models are skipped automatically.
  */
 
-const WORKER_VERSION = 11;
+const WORKER_VERSION = 12;
 const DEFAULT_GROQ_MODELS = ['meta-llama/llama-4-scout-17b-16e-instruct', 'meta-llama/llama-4-maverick-17b-128e-instruct'];
 const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions';
 const DEFAULT_MODEL = 'gemini-flash-latest';
@@ -61,6 +61,15 @@ const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta/models/';
 
 export default {
   async fetch(request, env, ctx) {
+    try { return await handle(request, env, ctx); }
+    catch (e) { // never let an error escape without CORS headers: Safari shows that as a useless "Load failed"
+      return new Response(JSON.stringify({ error: 'Worker error: ' + String((e && e.message) || e).slice(0, 200), status: 500 }), {
+        status: 500, headers: { 'Access-Control-Allow-Origin': request.headers.get('Origin') || '*', 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Vary': 'Origin' } });
+    }
+  },
+};
+
+async function handle(request, env, ctx) {
     const origin = request.headers.get('Origin') || '';
     const allowed = (env.ALLOWED_ORIGIN || '')
       .split(',').map((s) => s.trim().replace(/\/$/, '')).filter(Boolean);
@@ -90,7 +99,7 @@ export default {
         ok: true,
         service: 'card-reader-proxy',
         version: WORKER_VERSION,
-        hasKey: !!env.GEMINI_API_KEY,
+        hasKey: keysFor(env, 'GEMINI_API_KEY').length > 0,
         hasToken: !!env.APP_TOKEN,
         tokenOk,
         originOk,
@@ -98,8 +107,9 @@ export default {
         tts: true,
         ai: !!getAI(env),
         dg: !!env.DEEPGRAM_API_KEY,
-        groq: !!env.GROQ_API_KEY,
-        claude: !!env.ANTHROPIC_API_KEY,
+        groq: keysFor(env, 'GROQ_API_KEY').length > 0,
+        claude: keysFor(env, 'ANTHROPIC_API_KEY').length > 0,
+        keys: { groq: keysFor(env, 'GROQ_API_KEY').length, gemini: keysFor(env, 'GEMINI_API_KEY').length, claude: keysFor(env, 'ANTHROPIC_API_KEY').length },
         claudeModels: claudeModelList(env, null),
         groqModels: groqModelList(env, null),
       });
@@ -109,7 +119,7 @@ export default {
     if (!originOk) return json({ error: 'Origin not allowed: ' + origin }, 403);
     if (!env.APP_TOKEN) return json({ error: 'Worker is missing the APP_TOKEN secret' }, 500);
     if (!tokenOk) return json({ error: 'Wrong or missing app token' }, 401);
-    if (!env.GEMINI_API_KEY && !env.GROQ_API_KEY && !env.ANTHROPIC_API_KEY) return json({ error: 'Worker has no answering key: add GEMINI_API_KEY, GROQ_API_KEY or ANTHROPIC_API_KEY' }, 500);
+    if (!keysFor(env, 'GEMINI_API_KEY').length && !keysFor(env, 'GROQ_API_KEY').length && !keysFor(env, 'ANTHROPIC_API_KEY').length) return json({ error: 'Worker has no answering key: add GEMINI_API_KEY, GROQ_API_KEY or ANTHROPIC_API_KEY' }, 500);
 
     const len = Number(request.headers.get('Content-Length') || 0);
     if (len > MAX_BODY_BYTES) return json({ error: 'Image too large' }, 413);
@@ -157,7 +167,8 @@ export default {
     let answerers = Array.isArray(body.answerers) ? body.answerers.map(String).filter((a) => KNOWN.includes(a)) : ['groq', 'gemini'];
     answerers = [...new Set(answerers)];
     if (!answerers.length) answerers = ['groq', 'gemini'];
-    const hasKey = { claude: !!env.ANTHROPIC_API_KEY, groq: !!env.GROQ_API_KEY, gemini: !!env.GEMINI_API_KEY };
+    const keys = { claude: keysFor(env, 'ANTHROPIC_API_KEY'), groq: keysFor(env, 'GROQ_API_KEY'), gemini: keysFor(env, 'GEMINI_API_KEY') };
+    const hasKey = { claude: keys.claude.length > 0, groq: keys.groq.length > 0, gemini: keys.gemini.length > 0 };
     answerers = answerers.filter((a) => hasKey[a]);
     if (!answerers.length) return json({ error: answersMissing(body.answerers) }, 500);
 
@@ -173,16 +184,14 @@ export default {
         const opts = cleanClaudeOpts(body.claude);
         for (const model of claudeModelList(env, body.claudeModels)) {
           if (until - Date.now() < 500) break;
-          const r = await callClaude(env.ANTHROPIC_API_KEY, model, mimeType, image, prompt, opts, until);
-          attempts.push({ model: 'claude:' + model, status: r.status, ms: r.ms, error: r.error || undefined });
+          const r = await withKeys(keys.claude, 'claude', model, attempts, 'claude:' + model, (k) => callClaude(k, model, mimeType, image, prompt, opts, until), until);
           if (r.ok) return ok(r.text, 'claude/' + model, { finishReason: r.finishReason, usage: r.usage });
-          if (r.status === 401 || r.status === 403) break; // bad key: other models won't help
+          if (r.status === 401 || r.status === 403) break; // every key refused: other models won't help
         }
       } else if (who === 'groq') {
         for (const model of groqModelList(env, body.groqModels)) {
           if (until - Date.now() < 500) break;
-          const r = await callGroq(env.GROQ_API_KEY, model, mimeType, image, prompt, generationConfig, cleanGroqOpts(body.groq), until);
-          attempts.push({ model: 'groq:' + model, status: r.status, ms: r.ms, error: r.error || undefined });
+          const r = await withKeys(keys.groq, 'groq', model, attempts, 'groq:' + model, (k) => callGroq(k, model, mimeType, image, prompt, generationConfig, cleanGroqOpts(body.groq), until), until);
           if (r.ok) return ok(r.text, 'groq/' + model, { finishReason: r.finishReason, note: r.note, usage: r.usage });
           if (r.status === 401 || r.status === 403) break;
         }
@@ -193,8 +202,7 @@ export default {
           for (const cfg of [generationConfig, basicGenConfig(generationConfig)]) {
             const remaining = until - Date.now();
             if (remaining < 500) break;
-            const r = await callGemini(env.GEMINI_API_KEY, model, imagePart, prompt, cfg, remaining);
-            attempts.push({ model, status: r.status, ms: r.ms, error: r.error || undefined, simplified: cfg !== generationConfig || undefined });
+            const r = await withKeys(keys.gemini, 'gemini', model, attempts, model + (cfg !== generationConfig ? ' (simple settings)' : ''), (k) => callGemini(k, model, imagePart, prompt, cfg, Math.max(500, until - Date.now())), until);
             if (r.ok) return ok(r.text, model, { finishReason: r.finishReason, blockReason: r.blockReason, usage: r.usage });
             if (r.status === 400 && cfg === generationConfig && JSON.stringify(cfg) !== JSON.stringify(basicGenConfig(cfg))) continue;
             break; // busy / timeout / other error -> next model
@@ -212,14 +220,46 @@ export default {
       geminiMs: Date.now() - t0,
       attempts,
     }, timedOut ? 504 : 502);
-  },
-};
+}
 
 function answersMissing(asked) {
   const names = { claude: 'Claude (ANTHROPIC_API_KEY)', groq: 'Groq (GROQ_API_KEY)', gemini: 'Gemini (GEMINI_API_KEY)' };
   const list = (Array.isArray(asked) ? asked : ['groq', 'gemini']).map((a) => names[a]).filter(Boolean);
   return 'None of the answerers you switched on has a key in this Worker: ' + (list.join(', ') || 'none chosen') + '. Add the secret in Cloudflare.';
 }
+// ---- Several keys per provider. Add GROQ_API_KEY_2, GROQ_API_KEY_3 ... (same for GEMINI_ and ANTHROPIC_), or put
+// several keys in the one secret separated by commas. When a key is rate limited (429) or refused, the next key is used.
+function keysFor(env, base) {
+  const out = [];
+  const add = (v) => String(v || '').split(/[\s,]+/).map((x) => x.trim()).filter(Boolean).forEach((k) => { if (!out.includes(k)) out.push(k); });
+  add(env[base]);
+  for (let i = 2; i <= 9; i++) add(env[base + '_' + i]);
+  return out;
+}
+const KEY_COOL = new Map(); // "who:model:key tail" -> time until which that key is probably still limited (kept while this Worker instance lives)
+const keyId = (who, model, k) => who + ':' + model + ':' + k.slice(-6) + k.length;
+function orderKeys(keys, who, model) { // keys that were not limited recently go first, in your order
+  const now = Date.now(), ready = [], cooling = [];
+  keys.forEach((k, i) => ((KEY_COOL.get(keyId(who, model, k)) || 0) > now ? cooling : ready).push({ k, n: i + 1 }));
+  return [...ready, ...cooling];
+}
+function coolKey(who, model, k, ms) { KEY_COOL.set(keyId(who, model, k), Date.now() + ms); }
+// Runs fn(key) for each key until one answers. A limited (429) or refused (401/403) key moves on to the next key;
+// any other failure (timeout, busy, bad request) stops, because another key would not change that.
+async function withKeys(keys, who, model, attempts, label, fn, until) {
+  let r = { ok: false, status: 0, error: 'No key' };
+  for (const { k, n } of orderKeys(keys, who, model)) {
+    if (until - Date.now() < 500) break;
+    r = await fn(k);
+    attempts.push({ model: label, key: keys.length > 1 ? n : undefined, status: r.status, ms: r.ms, error: r.error || undefined });
+    if (r.ok) return r;
+    if (r.status === 429) { coolKey(who, model, k, 60000); continue; }
+    if (r.status === 401 || r.status === 403) { coolKey(who, model, k, 600000); continue; }
+    break;
+  }
+  return r;
+}
+
 // ---- Claude (Anthropic Messages API, called over plain HTTPS: this Worker is one pasted file with no packages)
 const DEFAULT_CLAUDE_MODELS = ['claude-opus-5-5'];
 const CLAUDE_URL = 'https://api.anthropic.com/v1/messages';
@@ -314,6 +354,7 @@ async function callGroq(key, model, mimeType, image, prompt, generationConfig, o
   return r;
 }
 async function groqOnce(key, payload, timeoutMs) {
+  const t0 = Date.now();
   if (timeoutMs < 500) return { ok: false, status: 504, error: 'Groq timed out' };
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
@@ -442,7 +483,7 @@ async function ttsFile(env, model, payload, cors) {
   try {
     res = await fetch(GEMINI_BASE + encodeURIComponent(model) + ':generateContent', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY },
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': keysFor(env, 'GEMINI_API_KEY')[0] },
       body: JSON.stringify(payload), signal: ctrl.signal,
     });
     data = await res.json().catch(() => ({}));
@@ -493,7 +534,7 @@ async function ttsStream(env, model, payload, cors, ctx) {
   try {
     res = await fetch(GEMINI_BASE + encodeURIComponent(model) + ':streamGenerateContent?alt=sse', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY },
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': keysFor(env, 'GEMINI_API_KEY')[0] },
       body: JSON.stringify(payload), signal: ctrl.signal,
     });
   } catch { clearTimeout(timer); return null; }

@@ -82,6 +82,12 @@
   .controls button.stop { grid-column:1 / -1; background:#b3261e; color:#fff; } .controls button.stop small { color:#ffd6d2; }
   #resumeBox { margin:8px 0; padding:14px; border-radius:12px; background:#0b3d1f; border:2px solid var(--ok); text-align:center; }
   #resumeBox b { font-size:18px; color:var(--ok); display:block; } #resumeBox button { margin-top:8px; }
+  .volrow { display:flex; align-items:center; gap:8px; margin-top:8px; }
+  .volrow button { margin:0; width:44px; padding:8px 0; font-size:22px; line-height:1; background:var(--card2); color:var(--fg); border-radius:12px; }
+  .volrow input { flex:1; min-width:0; }
+  .volrow span { font-size:12px; color:var(--mut); min-width:84px; text-align:right; }
+  .schedgrid { display:flex; gap:6px; flex-wrap:wrap; margin:6px 0; }
+  .schedgrid label.day { display:flex; align-items:center; gap:4px; font-size:13px; margin:0; padding:6px 8px; background:var(--card2); border-radius:10px; }
   .tools { display:grid; grid-template-columns:repeat(5,1fr); gap:5px; margin-top:8px; }
   .tools button, .tools a { margin:0; padding:10px 2px; font-size:11px; border-radius:12px; background:var(--card2); color:var(--fg);
                             text-decoration:none; text-align:center; font-weight:600; display:flex; flex-direction:column; gap:3px; align-items:center; }
@@ -195,6 +201,7 @@
     <button id="btnCam" disabled><span class="ico">↻</span>Camera</button>
     <a href="log.html"><span class="ico">☰</span>Log</a>
   </div>
+  <div class="volrow"><button id="btnVolDn" type="button" aria-label="Volume down">−</button><input type="range" id="volRange" min="10" max="100" step="5" aria-label="Volume"><button id="btnVolUp" type="button" aria-label="Volume up">+</button><span id="volTxt">Volume 100%</span></div>
 </section>
 
 <section id="answerCard">
@@ -265,7 +272,7 @@
           <div><label>Temperature (0–2)</label><input type="number" data-k="groqTemp" min="0" max="2" step="0.1"></div>
           <div><label>Max answer tokens</label><input type="number" data-k="groqMaxTokens" min="64" max="8192" step="64"></div>
         </div>
-        <div class="hint">Needs a <b>GROQ_API_KEY</b> secret. Reasoning only works on reasoning models (Qwen 3, GPT-OSS); others are asked again without it, automatically. The model must be able to see images.</div>
+        <div class="hint">Needs a <b>GROQ_API_KEY</b> secret. For an automatic backup when one key is rate limited, add <b>GROQ_API_KEY_2</b> (and _3…) — the Worker switches key before it falls back to Gemini. Reasoning only works on reasoning models (Qwen 3, GPT-OSS); others are asked again without it, automatically. The model must be able to see images.</div>
       </div>
     </div>
     <div class="ablock" data-who="gemini">
@@ -325,7 +332,8 @@
   <summary>Timeout &amp; stall line</summary>
   <label>Speak the stall line after (seconds)</label>
   <input type="number" data-k="timeoutSec" min="2" max="30" step="0.5">
-  <label>Stall line (spoken if Gemini is slow, fails, or can't read the card)</label>
+  <label class="chk"><input type="checkbox" data-k="sayReason"> Say the real reason (rate limit, too slow, no connection…) instead of the stall line</label>
+  <label>Stall line (only used when the box above is off)</label>
   <textarea data-k="stallLine"></textarea>
   <label class="chk"><input type="checkbox" data-k="lateAnswer"> If the answer arrives after the stall line, still speak it</label>
   <label>…but give up completely after (extra seconds)</label>
@@ -472,8 +480,8 @@
     <tr><td><kbd>X</kbd> <kbd>Backspace</kbd></td><td>Stop / reset: silence, unfreeze, drop this read</td></tr>
     <tr><td><kbd>Z</kbd></td><td>Stop + pause auto reads</td></tr>
     <tr><td><kbd>R</kbd></td><td>Repeat last answer</td></tr>
-    <tr><td><kbd>S</kbd></td><td>Show mode on / off (or START)</td></tr>
-    <tr><td><kbd>K</kbd></td><td>Restart camera</td></tr>
+    <tr><td><kbd>↑</kbd> <kbd>+</kbd></td><td>Volume up</td></tr>
+    <tr><td><kbd>↓</kbd> <kbd>−</kbd></td><td>Volume down</td></tr>
     <tr><td><kbd>Esc</kbd></td><td>Leave show mode / close the answer reader</td></tr>
   </table>
   <h2 style="margin-top:16px">Your own buttons (8BitDo, clicker…)</h2>
@@ -483,6 +491,20 @@
   <div id="bindList"></div>
   <div class="hint" id="learnMsg"></div>
   <div class="hint" id="padInfo">No controller seen yet — press a button on it.</div>
+</details>
+
+<details>
+  <summary>Schedule (auto start &amp; stop)</summary>
+  <div class="hint">Starts the camera and auto reads at the start time, and turns everything off at the stop time — no tapping. <b>The app has to stay open</b> (iOS can't start a closed web page): open it, tap once anywhere, and leave the phone plugged in with the screen on. For no camera question to pop up: Safari <b>aA</b> → <b>Website Settings</b> → <b>Camera</b> → <b>Allow</b>.</div>
+  <label class="chk"><input type="checkbox" data-k="schedOn"> Use the schedule</label>
+  <div class="row">
+    <div><label>Start at</label><input type="time" data-k="schedStart"></div>
+    <div><label>Stop at</label><input type="time" data-k="schedStop"></div>
+  </div>
+  <div class="schedgrid" id="schedDays"></div>
+  <label class="chk"><input type="checkbox" data-k="schedArm"> Switch auto reads on when it starts</label>
+  <div class="hint" id="schedInfo"></div>
+  <button id="btnEnd" type="button">■ End session now (camera off)</button>
 </details>
 
 <details>
@@ -545,6 +567,8 @@
   <input type="number" data-k="sharpMin" min="0" max="5000" step="5">
   <label>Wait this long for focus on a soft page (seconds), then send it anyway</label>
   <input type="number" data-k="focusWaitSec" min="0" max="15" step="0.5">
+  <label>Never send a picture blurrier than this (sharpness) — it is held back and you are told why</label>
+  <input type="number" data-k="softFloor" min="0" max="500" step="1">
   <label>After an answer, wait for the card to change (movement above this) before reading again</label>
   <input type="number" data-k="changeThresh" min="1" max="60" step="0.5">
   <label>Minimum seconds between automatic reads</label>
