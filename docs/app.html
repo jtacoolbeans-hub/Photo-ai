@@ -12,7 +12,7 @@
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <title>Card Assistant</title>
 <style>
-  :root { color-scheme: dark; --bg:#000; --fg:#f4f2ee; --mut:#98948c; --acc:#5aa9ff; --on-acc:#031330; --ok:#7fdc94; --warn:#8cc4ff;
+  :root { color-scheme: dark; --bg:#000; --fg:#f4f2ee; --mut:#98948c; --acc:#5aa9ff; --on-acc:#031330; --ok:#7fdc94; --warn:#f2b54a;
           --bad:#ff6b5e; --card:#0e0e0d; --card2:#1a1918; --line:#242321; --state:#555;
           --r-sm:10px; --r-md:14px; --r-lg:20px; --serif:-apple-system, system-ui, "Helvetica Neue", sans-serif; }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -159,8 +159,8 @@
   #acOut { white-space:pre-wrap; word-break:break-word; margin:6px 0 0; }
   #lastA { white-space:pre-wrap; word-break:break-word; }
   #camLost { display:flex; flex-direction:column; gap:4px; text-align:center; margin-top:10px; padding:16px; border-radius:var(--r-md);
-             background:#07142b; border:1px solid color-mix(in srgb, var(--warn) 60%, transparent); color:var(--fg); cursor:pointer; font-size:15px; }
-  #camLost b { font:600 18px var(--serif); color:var(--warn); } #camLost .small { font-size:12px; color:var(--mut); }
+             background:#140e00; border:1px solid color-mix(in srgb, var(--warn) 60%, transparent); color:var(--fg); cursor:pointer; font-size:15px; }
+  #camLost b { font:600 18px var(--serif); color:var(--warn); } #camLost .small { font-size:12px; color:var(--mut); } #camLost .small b { font-size:inherit; }
   .ahead { display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; }
   .ahead h2 { margin:0; } .ahead button { margin:0; padding:0 12px; min-height:36px; font-size:13px; background:none; }
   #answerBody { max-height:40vh; overflow-y:auto; -webkit-overflow-scrolling:touch; overscroll-behavior:contain; }
