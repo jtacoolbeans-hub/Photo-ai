@@ -534,3 +534,19 @@ lighting.
 | Reads the empty box / never captures | Adjust **Minimum sharpness** using the live meter. A card that is too dim or blurry shows "Not sent: sharpness…" under the status. |
 | Lots of NONE in the log | Open the thumbnail: is it frozen, cut off, or too small? Try Camera ↻, a larger crop box, or a higher resolution. |
 | Picture frozen / black | It should restart itself. Otherwise tap **Camera ↻** or press **K**. |
+
+## Follow-up cards: "divide the answer you got by 4" (app 1.23)
+
+The AIs forget everything between photos, so a card that refers to an earlier answer used to fail. Now the app keeps the last few cards' questions and answers and sends them as **text** (never old photos) with each new card. The AI is told to use them **only** when the card refers back ("the answer you got", "that result", "card 2"), and to ignore them otherwise.
+
+Everything happens in the app, so **no Worker update is needed**: just reload the app (1.23.0).
+
+Settings → **Remember earlier answers**:
+- **How many earlier cards to remember**: default 5, 0 turns it off.
+- **Forget after this many quiet minutes**: default 10, so a new set of cards never sees the last set.
+
+How the rough edges are handled:
+- **Wrong earlier answer**: the AI is told to correct it instead of building on it. A **Forget them** button appears under the camera whenever something is remembered, and you can bind a controller/earbud button to **Forget earlier answers** (Buttons section).
+- **Skipped or failed cards**: remembered as "no answer was given", so the AI says so instead of guessing. If you press CAPTURE again on the card that just failed, the failure is dropped (same card, not a new one).
+- **New set of cards**: memory is cleared on START, when the session ends, after the quiet gap, or with the Forget button.
+- Each log entry records how many earlier answers went along with it.
