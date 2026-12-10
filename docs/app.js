@@ -131,7 +131,7 @@ const DEFAULTS = {
   maxSide: 2048, jpegQuality: 85,
   timeoutSec: 8, stallLine: 'Great question. Give me just a second with that one.',
   lateAnswer: true, lateSec: 15, retryNone: 1,
-  voiceURI: '', deviceRate: 0.9, toneVol: 0.3, voiceVol: 1, sayReason: true, softFloor: 25, memCount: 5, memIdleMin: 10,
+  voiceURI: '', deviceRate: 0.9, toneVol: 0.3, voiceVol: 1, sayReason: true, softFloor: 25,
   schedOn: false, schedStart: '19:00', schedStop: '22:00', schedDays: [1, 1, 1, 1, 1, 1, 1], schedArm: true, speakQuestion: false, thinkTicks: true,
   btnSingle: 'toggle', btnDouble: 'capture', btnTriple: 'repeat', autoArm: false, keyboard: true, gamepad: true, binds: {}, sayReady: true, pressOverrides: true,
   camId: '', res: '1920x1440', camFps: 15, zoom: null, torch: false,
@@ -1651,13 +1651,12 @@ async function runCapture(c, my) {
   const parsed = res.ok ? parseReply(res.text) : null;
   let next; // what to do once the entry is logged
   readNote = !res.ok && isQuota(res.error) ? 'Card reading: ' + friendlyError(res.error) + ' — add more models or turn on billing' : '';
-  entry.mem = memSent; // how many earlier answered cards went along with this photo
-  if (!res.ok) { entry.status = 'fail'; next = 'stall'; if (!gone()) memSkipped('the request failed'); failLine = S.sayReason ? (iss.say || 'The AI did not answer.') : S.stallLine; skipNote = iss.show || friendlyError(res.error || 'No answer'); skipNoteAt = Date.now(); }
+  if (!res.ok) { entry.status = 'fail'; next = 'stall'; failLine = S.sayReason ? (iss.say || 'The AI did not answer.') : S.stallLine; skipNote = iss.show || friendlyError(res.error || 'No answer'); skipNoteAt = Date.now(); }
   else if (iss.kind === 'rate') { skipNote = iss.show; skipNoteAt = Date.now(); }
   else if (!parsed) {
     const why = replyWhy(res.text, res.finishReason); entry.why = why;
     if (c.source === 'auto' && noneRetries < (+S.retryNone || 0) && !stalled) { entry.status = 'none-retry'; next = 'retry'; skipNote = 'Card read but nothing to say — ' + why + ' · trying once more'; }
-    else { entry.status = 'none'; next = 'stall'; if (!/no question found/i.test(why)) memSkipped(why); skipNote = 'Card read but nothing to say — ' + why; failLine = S.sayReason ? 'Nothing to say: ' + why.replace(/\s*\([^)]*\)/g, '') + '.' : S.stallLine; }
+    else { entry.status = 'none'; next = 'stall'; skipNote = 'Card read but nothing to say — ' + why; failLine = S.sayReason ? 'Nothing to say: ' + why.replace(/\s*\([^)]*\)/g, '') + '.' : S.stallLine; }
     skipNoteAt = Date.now(); sev('skipped: ' + why + ' (finish ' + (res.finishReason || '?') + ')');
   } else if (c.source === 'auto' && parsed.q && parsed.q === last.q && !stalled) {
     entry.status = 'duplicate'; next = 'skip'; entry.why = 'same question as the last answer';
@@ -1666,7 +1665,6 @@ async function runCapture(c, my) {
     entry.status = stalled ? 'late-answer' : 'answer'; next = 'speak';
     entry.items = parsed.items.length;
     last = { q: parsed.q, a: parsed.a, items: parsed.items, text: res.text };
-    memAnswered(parsed.items, c.source !== 'auto');
     if (netVoice() && isParallel(voiceOrder()[0])) itemTexts(parsed.items).forEach((t) => voiceChunks(t).forEach((c) => voiceJob(c, { engine: voiceOrder()[0] }))); // start making the voice now
   }
   logCapture(entry); // logged BEFORE speaking, so it is saved even if something interrupts the speech
@@ -1798,60 +1796,6 @@ function itemTexts(items) { // exactly what gets spoken, in order
 }
 function speakItems(items) { itemTexts(items).forEach((t) => speak(t)); return speechChain; }
 
-// ---------------------------------------------------------------- session memory (1.23)
-// The AIs remember nothing between photos. So the app keeps the last few cards' questions + answers and sends
-// them as plain text with the next photo, which lets a card say "divide the answer you got by 4".
-// Everything happens in the app (the Worker just passes the prompt on), so no Worker update is needed.
-let mem = [], memSeq = 0, memAt = 0, memSent = 0;
-const memClip = (t, n) => { t = String(t || '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
-const memOn = () => (+S.memCount || 0) > 0;
-function memShow() {
-  const row = $('memRow'); if (!row) return;
-  const answered = mem.filter((e) => !e.skipped).length;
-  row.hidden = !mem.length;
-  $('memInfo').textContent = mem.length ? 'Remembering ' + answered + ' earlier card' + (answered === 1 ? '' : 's') + (mem.length > answered ? ' (+ skipped)' : '') : '';
-}
-function memClear(why) {
-  if (mem.length) sev('memory cleared' + (why ? ': ' + why : '') + ' (' + mem.length + ' kept before)');
-  mem = []; memSeq = 0; memAt = 0; memShow();
-}
-function memExpire() { // forget after a long quiet gap, so a new set of cards never sees the last set
-  const idle = (+S.memIdleMin || 0) * 60000;
-  if (mem.length && idle && Date.now() - memAt > idle) memClear('quiet for ' + Math.round((Date.now() - memAt) / 60000) + ' min');
-}
-function memAdd(e) {
-  if (!memOn()) return;
-  memSeq++; memAt = Date.now(); mem.push({ n: memSeq, ...e });
-  while (mem.length > Math.min(20, +S.memCount)) mem.shift();
-  memShow();
-}
-function memAnswered(items, manual) {
-  if (!memOn()) return;
-  const l = mem[mem.length - 1];
-  if (manual && l && l.skipped) { mem.pop(); memSeq = Math.max(0, memSeq - 1); } // you pressed CAPTURE again on the card that just failed: it is the same card, not a new one
-  memAdd({ items: items.slice(0, 8).map((it) => ({ q: it.q || '', a: it.a })) });
-}
-function memSkipped(why) { // a card that got no answer: say so, so "the answer to card 2" is not guessed
-  if (!memOn()) return;
-  const l = mem[mem.length - 1];
-  if (l && l.skipped) { l.times++; memAt = Date.now(); memShow(); return; } // a run of skips counts as one gap
-  memAdd({ skipped: true, times: 1, why: memClip(why, 80) });
-}
-function memText() {
-  memExpire();
-  if (!memOn() || !mem.length) { memSent = 0; return ''; }
-  const lines = [];
-  for (const e of mem) {
-    if (e.skipped) { lines.push('Card ' + e.n + ': no answer was given (' + (e.times > 1 ? e.times + ' reads' : 'the read') + ' failed or was skipped), so there is nothing to refer to.'); continue; }
-    e.items.forEach((it, i) => lines.push('Card ' + e.n + (e.items.length > 1 ? ', item ' + (i + 1) : '') + ': ' + (it.q && !/^\W*(question|q)\s*\d+\W*$/i.test(it.q) ? memClip(it.q, 160) + ' → ' : '') + memClip(it.a, 220)));
-  }
-  memSent = mem.filter((e) => !e.skipped).length;
-  return '\n\nFor reference only, what you already answered earlier in this session (oldest first):\n' + lines.join('\n') +
-    '\nThe card in the photo is card ' + (memSeq + 1) + '. Use the lines above ONLY if the card in the photo refers back to an earlier question or answer (for example "the answer you got", "that result", "the previous one", "card 2"). "The answer you got" means the most recent answer above unless the card names another. If the card does not refer back, ignore the lines above completely and work only from the photo. If an earlier answer looks wrong, say so briefly and use the corrected value instead of building on the mistake. If the card refers to an earlier card that has no answer above, say that one has no answer rather than guessing.';
-}
-$('btnMemClear').onclick = () => memClear('button');
-setInterval(memExpire, 15000);
-
 function answerers() { return S.answerOrder.filter((w) => S.answerOn[w]); }
 async function callWorker(dataUrl, timeoutMs, outer) {
   if (!S.workerUrl) return { ok: false, error: 'No Worker URL set' };
@@ -1869,7 +1813,7 @@ async function callWorker(dataUrl, timeoutMs, outer) {
   if (outer) outer.signal.addEventListener('abort', () => ctrl.abort());
   const groqModels = String(S.groqModels || '').split(',').map((m) => m.trim()).filter(Boolean);
   const t0 = Date.now();
-  const payload = JSON.stringify({ image: dataUrl, prompt: S.prompt + (S.allItems ? '' : '\n\nOnly handle the FIRST item on the card, nearest the top.') + (S.style && S.style.trim() ? '\n\nExtra instructions from the performer: ' + S.style.trim() : '') + memText(), models, generationConfig, timeoutMs, answerers: answerers(), groq, claude, ...(claudeModels.length ? { claudeModels } : {}), ...(groqModels.length ? { groqModels } : {}) });
+  const payload = JSON.stringify({ image: dataUrl, prompt: S.prompt + (S.allItems ? '' : '\n\nOnly handle the FIRST item on the card, nearest the top.') + (S.style && S.style.trim() ? '\n\nExtra instructions from the performer: ' + S.style.trim() : ''), models, generationConfig, timeoutMs, answerers: answerers(), groq, claude, ...(claudeModels.length ? { claudeModels } : {}), ...(groqModels.length ? { groqModels } : {}) });
   try {
     for (let attempt = 0; ; attempt++) {
       try {
@@ -1993,7 +1937,6 @@ $('btnStart').onclick = async () => {
     $('sub').textContent = 'Camera error: ' + e.message; $('btnStart').disabled = false; return;
   }
   running = true; phase = 'idle';
-  memClear('new session');
   await requestWakeLock();
   ['btnArm', 'btnForce', 'btnRepeat', 'btnStop', 'btnShow', 'btnCam'].forEach((id) => { $(id).disabled = false; });
   $('resumeBox').hidden = true;
@@ -2239,7 +2182,7 @@ document.addEventListener('keyup', (e) => {
 // support). Both work the same: tap Learn, press the button, and it is remembered.
 const BIND_ACTIONS = [['toggle', 'Auto reads on / pause'], ['capture', 'Capture now (overrides auto)'], ['repeat', 'Repeat last answer'],
                       ['stop', 'Stop / reset (silence, unfreeze)'], ['stopPause', 'Stop + pause auto reads'],
-                      ['volUp', 'Volume up'], ['volDown', 'Volume down'], ['memClear', 'Forget earlier answers (new set of cards)']];
+                      ['volUp', 'Volume up'], ['volDown', 'Volume down']];
 const PAD_DEFAULTS = { 'g:b0': 'toggle', 'g:b1': 'capture', 'g:b3': 'repeat', 'g:b12': 'volUp', 'g:b13': 'volDown' }; // standard layout: A, B, Y, D-pad up / down
 let learning = null, learnTimer = null, padPrev = null, padName = '';
 function bindLabel(b) {
@@ -2251,7 +2194,6 @@ function boundAction(b) { for (const [k] of BIND_ACTIONS) if ((S.binds[k] || [])
 function runBound(action) {
   if (action === 'volUp') return stepVol(1);
   if (action === 'volDown') return stepVol(-1);
-  if (action === 'memClear') { memClear('button'); return tone('skipped'); }
   if (!running) { if (action === 'toggle') $('btnStart').click(); return; }
   if (action === 'toggle') setArmed(!armed);
   else if (action === 'capture') forceCapture('bound');
@@ -2479,7 +2421,6 @@ const START_HTML = $('btnStart').innerHTML;
 function stopApp(why = 'manual') {
   if (!running) return;
   sev('session ended: ' + why);
-  memClear('session ended');
   stopCurrent('end session (' + why + ')', true);
   running = false; armed = false; phase = 'idle'; clearTimeout(loopTimer);
   try { if (stream) stream.getTracks().forEach((t) => t.stop()); } catch {}

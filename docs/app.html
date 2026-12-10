@@ -212,7 +212,6 @@
   <div class="hint" id="pageWhy"></div>
   <div class="hint" id="usageInfo"></div>
   </details>
-  <div class="hint" id="memRow" hidden><span id="memInfo"></span> <button id="btnMemClear" type="button" style="padding:2px 10px;font-size:13px">Forget them</button></div>
 
   <div class="controls">
     <button id="btnStart" class="pri">▶ START<small>camera, sound, earbuds</small></button>
@@ -369,16 +368,6 @@
   <input type="number" data-k="lateSec" min="0" max="40">
   <label>If Gemini says it can't read the card, re-capture this many times before stalling</label>
   <input type="number" data-k="retryNone" min="0" max="3">
-</details>
-
-<details>
-  <summary>Remember earlier answers</summary>
-  <div class="hint">Lets a card say things like “divide the answer you got by 4”. The app sends the last few questions and answers (as text, not photos) along with each new card. It is only used when the card refers back; otherwise the AI ignores it. 0 turns it off.</div>
-  <div class="row">
-    <div><label>How many earlier cards to remember</label><input type="number" data-k="memCount" min="0" max="20" step="1"></div>
-    <div><label>Forget after this many quiet minutes</label><input type="number" data-k="memIdleMin" min="0" max="240" step="1"></div>
-  </div>
-  <div class="hint">Also forgotten when you START or end a session. A card that failed or was skipped is remembered as “no answer”, so the AI will not guess at it. Bind a button to “Forget earlier answers” (Buttons section) to start a new set of cards without touching the phone.</div>
 </details>
 
 <details>
