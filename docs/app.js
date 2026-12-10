@@ -14,7 +14,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.24.0';
+const APP_VERSION = '1.25.0';
 const MIN_WORKER_VERSION = 5;
 const RECOMMENDED_WORKER_VERSION = 12; // 12 = several keys per provider + Groq-timeout crash fix; 11 = Claude, Groq and Gemini in the order you choose
 
@@ -1043,7 +1043,8 @@ async function openCamera(opts = {}) {
   else {
     const [W, H] = S.res === 'max' ? [4032, 3024] : S.res.split('x').map(Number);
     v = { width: { ideal: W }, height: { ideal: H }, frameRate: { ideal: +S.camFps || 15 } };
-    if (S.camId === 'user') v.facingMode = { ideal: 'user' }; else if (S.camId) v.deviceId = { exact: S.camId }; else v.facingMode = { ideal: 'environment' };
+    const wantId = S.camId === 'wide' ? await wideId() : (S.camId === 'user' ? '' : S.camId); // 'user' = the old front-camera choice: no longer offered, use the back camera
+    if (wantId) v.deviceId = { exact: wantId }; else v.facingMode = { ideal: 'environment' };
   }
   try {
     // iOS can leave getUserMedia hanging forever when it's called while the app is in the background or just coming
@@ -1055,6 +1056,11 @@ async function openCamera(opts = {}) {
   } catch (e) {
     if (S.camId && !safeMode && e.name !== 'NotAllowedError') { sev('chosen camera would not open (' + (e.name || e.message) + ') — back to the automatic back camera'); S.camId = ''; saveSettings(); listCameras(); return openCamera(opts); } // saved camera gone: fall back
     throw e;
+  }
+  if (S.camId === 'wide' && !safeMode && !opts.wideTried) { // names were hidden on the very first start: now they are known, so move to the ultra-wide
+    const id = await wideId(), cur = stream.getVideoTracks()[0].getSettings().deviceId;
+    if (id && id !== cur) { sev('switching to the ultra-wide camera'); return openCamera({ ...opts, fast: true, wideTried: true }); }
+    if (!id) { camNote = 'No ultra-wide camera found on this phone — using the normal back camera'; sev(camNote); }
   }
   const t = track = stream.getVideoTracks()[0];
   t.addEventListener('ended', () => { if (t === track && running && !restarting && !camBusy) restartCamera('camera stopped'); });
@@ -1182,18 +1188,24 @@ function applyTorch() {
   const caps = track.getCapabilities ? track.getCapabilities() : {};
   if (caps.torch) track.applyConstraints({ advanced: [{ torch: !!S.torch }] }).catch(() => {});
 }
-async function listCameras() { // fills the Camera box: back / front, then every camera the phone reports (ultra-wide, telephoto…)
+const isFront = (d) => /front|user|selfie|facetime/i.test(d.label || '');
+const isWide = (d) => /ultra.?wide/i.test(d.label || '') && !isFront(d);
+async function wideId() { // device id of the back ultra-wide camera ('' if the phone has none, or does not say yet)
+  try { const d = (await navigator.mediaDevices.enumerateDevices()).find((x) => x.kind === 'videoinput' && isWide(x)); return d ? d.deviceId : ''; } catch { return ''; }
+}
+async function listCameras() { // fills the Camera box: back cameras only (automatic, ultra-wide, telephoto…)
   const sel = $('camSel'); if (!sel) return;
   let devs = [], labelled = false;
   try { devs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput'); labelled = devs.some((d) => d.label); } catch {}
-  const keep = S.camId || '';
+  const keep = S.camId === 'user' ? '' : (S.camId || '');
   sel.innerHTML = '';
   const add = (v, t) => { const o = document.createElement('option'); o.value = v; o.textContent = t; sel.appendChild(o); };
-  add('', 'Back camera (automatic)'); add('user', 'Front camera (selfie)');
-  devs.forEach((d, i) => { if (d.deviceId) add(d.deviceId, (d.label || 'Camera ' + (i + 1)) + (d.label ? '' : ' (name shows after START)')); });
-  if (keep && ![...sel.options].some((o) => o.value === keep)) add(keep, 'Saved camera (not found right now)'); // never silently forget the choice
+  add('', 'Back camera (automatic)'); add('wide', 'Back ultra-wide camera');
+  devs.filter((d) => d.deviceId && !isFront(d) && !isWide(d)).forEach((d, i) => add(d.deviceId, d.label || 'Camera ' + (i + 1) + ' (name shows after START)'));
+  if (keep && ![...sel.options].some((o) => o.value === keep)) add(keep, 'Saved camera (not found right now)');
   sel.value = keep;
-  $('camHint').textContent = !devs.length ? 'No camera list yet — tap START once, then reopen this list.' : labelled ? devs.length + ' camera' + (devs.length === 1 ? '' : 's') + ' found on this device.' : 'Camera names appear after you tap START and allow the camera.';
+  const hasWide = devs.some(isWide);
+  $('camHint').textContent = !labelled ? 'Camera names appear after you tap START and allow the camera. Ultra-wide is picked by name, so it switches over right after the first START.' : hasWide ? 'Ultra-wide camera found.' : 'No ultra-wide camera reported by this phone.';
 }
 try { navigator.mediaDevices.addEventListener('devicechange', listCameras); } catch {}
 $('zoom').addEventListener('input', () => {

@@ -535,6 +535,6 @@ lighting.
 | Lots of NONE in the log | Open the thumbnail: is it frozen, cut off, or too small? Try Camera ↻, a larger crop box, or a higher resolution. |
 | Picture frozen / black | It should restart itself. Otherwise tap **Camera ↻** or press **K**. |
 
-## Choosing the camera (app 1.24)
+## Choosing the camera (app 1.25)
 
-The **Camera** box now sits on the main screen, under the volume bar (it used to be hidden in settings and only filled in after the first START). It offers **Back camera (automatic)**, **Front camera (selfie)**, and every camera the phone reports (for example Back Ultra Wide, Back Telephoto). Pick one while running and the camera restarts on it. iOS hides the camera names until you have tapped START once and allowed the camera; before that they show as "Camera 1, 2…". If a chosen camera will not open, the app falls back to the automatic back camera and says so in the sound log.
+Settings → **Camera & crop → Camera**: **Back camera (automatic)**, **Back ultra-wide camera**, and any other back camera the phone reports (for example Telephoto). There is no front camera option. The ultra-wide is found by name; iOS only shows camera names after the camera has been allowed, so on the first START it opens the normal back camera and then switches to the ultra-wide by itself a moment later. If the phone has no ultra-wide, it says so and keeps the normal back camera. Allow the camera in Safari's Website Settings, or iOS hides the other cameras.
