@@ -203,6 +203,8 @@
     <a href="log.html"><span class="ico">☰</span>Log</a>
   </div>
   <div class="volrow"><button id="btnVolDn" type="button" aria-label="Volume down">−</button><input type="range" id="volRange" min="10" max="100" step="5" aria-label="Volume"><button id="btnVolUp" type="button" aria-label="Volume up">+</button><span id="volTxt">Volume 100%</span></div>
+  <div class="camrow" style="display:flex;gap:8px;align-items:center;margin:8px 0"><label for="camSel" style="margin:0;white-space:nowrap">Camera</label><select id="camSel" data-k="camId" style="flex:1;min-width:0"><option value="">Back camera (automatic)</option><option value="user">Front camera (selfie)</option></select></div>
+  <div class="hint" id="camHint"></div>
 </section>
 
 <section id="answerCard">
@@ -520,8 +522,7 @@
 
 <details>
   <summary>Camera &amp; crop</summary>
-  <label>Camera</label>
-  <select id="camSel" data-k="camId"><option value="">Back camera (default)</option></select>
+  <div class="hint">Pick which camera to use in the <b>Camera</b> box under the volume bar on the main screen.</div>
   <div class="row">
     <div><label>Resolution</label>
       <select data-k="res">

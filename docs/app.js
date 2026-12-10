@@ -14,7 +14,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.23.0';
+const APP_VERSION = '1.24.0';
 const MIN_WORKER_VERSION = 5;
 const RECOMMENDED_WORKER_VERSION = 12; // 12 = several keys per provider + Groq-timeout crash fix; 11 = Claude, Groq and Gemini in the order you choose
 
@@ -1043,7 +1043,7 @@ async function openCamera(opts = {}) {
   else {
     const [W, H] = S.res === 'max' ? [4032, 3024] : S.res.split('x').map(Number);
     v = { width: { ideal: W }, height: { ideal: H }, frameRate: { ideal: +S.camFps || 15 } };
-    if (S.camId) v.deviceId = { exact: S.camId }; else v.facingMode = { ideal: 'environment' };
+    if (S.camId === 'user') v.facingMode = { ideal: 'user' }; else if (S.camId) v.deviceId = { exact: S.camId }; else v.facingMode = { ideal: 'environment' };
   }
   try {
     // iOS can leave getUserMedia hanging forever when it's called while the app is in the background or just coming
@@ -1053,7 +1053,7 @@ async function openCamera(opts = {}) {
     stream = await Promise.race([ask, sleep(10000).then(() => { late = true; const e = new Error('camera did not answer'); e.name = 'TimeoutError'; throw e; })]);
     ask.then((st) => { if (late) st.getTracks().forEach((t) => t.stop()); }, () => {});
   } catch (e) {
-    if (S.camId && !safeMode && e.name !== 'NotAllowedError') { S.camId = ''; saveSettings(); return openCamera(opts); } // saved camera gone: fall back
+    if (S.camId && !safeMode && e.name !== 'NotAllowedError') { sev('chosen camera would not open (' + (e.name || e.message) + ') — back to the automatic back camera'); S.camId = ''; saveSettings(); listCameras(); return openCamera(opts); } // saved camera gone: fall back
     throw e;
   }
   const t = track = stream.getVideoTracks()[0];
@@ -1182,15 +1182,20 @@ function applyTorch() {
   const caps = track.getCapabilities ? track.getCapabilities() : {};
   if (caps.torch) track.applyConstraints({ advanced: [{ torch: !!S.torch }] }).catch(() => {});
 }
-async function listCameras() {
-  try {
-    const devs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
-    const sel = $('camSel');
-    sel.innerHTML = '<option value="">Back camera (default)</option>';
-    devs.forEach((d, i) => { const o = document.createElement('option'); o.value = d.deviceId; o.textContent = d.label || 'Camera ' + (i + 1); sel.appendChild(o); });
-    sel.value = [...sel.options].some((o) => o.value === S.camId) ? S.camId : '';
-  } catch {}
+async function listCameras() { // fills the Camera box: back / front, then every camera the phone reports (ultra-wide, telephoto…)
+  const sel = $('camSel'); if (!sel) return;
+  let devs = [], labelled = false;
+  try { devs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput'); labelled = devs.some((d) => d.label); } catch {}
+  const keep = S.camId || '';
+  sel.innerHTML = '';
+  const add = (v, t) => { const o = document.createElement('option'); o.value = v; o.textContent = t; sel.appendChild(o); };
+  add('', 'Back camera (automatic)'); add('user', 'Front camera (selfie)');
+  devs.forEach((d, i) => { if (d.deviceId) add(d.deviceId, (d.label || 'Camera ' + (i + 1)) + (d.label ? '' : ' (name shows after START)')); });
+  if (keep && ![...sel.options].some((o) => o.value === keep)) add(keep, 'Saved camera (not found right now)'); // never silently forget the choice
+  sel.value = keep;
+  $('camHint').textContent = !devs.length ? 'No camera list yet — tap START once, then reopen this list.' : labelled ? devs.length + ' camera' + (devs.length === 1 ? '' : 's') + ' found on this device.' : 'Camera names appear after you tap START and allow the camera.';
 }
+try { navigator.mediaDevices.addEventListener('devicechange', listCameras); } catch {}
 $('zoom').addEventListener('input', () => {
   const z = +$('zoom').value; S.zoom = z; saveSettings();
   $('zoomVal').textContent = z.toFixed(1) + '×';
@@ -2571,7 +2576,7 @@ function init() {
   updateSpeechInfo();
   speechSynthesis.addEventListener && speechSynthesis.addEventListener('voiceschanged', updateSpeechInfo);
   bindSettings();
-  wireDeviceSpeed(); wireVolume(); buildSchedDays(); schedInfoNow();
+  wireDeviceSpeed(); wireVolume(); buildSchedDays(); schedInfoNow(); listCameras();
   syncPreset();
   drawCropBox();
   loadVoices();

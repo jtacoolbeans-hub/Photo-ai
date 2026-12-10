@@ -550,3 +550,7 @@ How the rough edges are handled:
 - **Skipped or failed cards**: remembered as "no answer was given", so the AI says so instead of guessing. If you press CAPTURE again on the card that just failed, the failure is dropped (same card, not a new one).
 - **New set of cards**: memory is cleared on START, when the session ends, after the quiet gap, or with the Forget button.
 - Each log entry records how many earlier answers went along with it.
+
+## Choosing the camera (app 1.24)
+
+The **Camera** box now sits on the main screen, under the volume bar (it used to be hidden in settings and only filled in after the first START). It offers **Back camera (automatic)**, **Front camera (selfie)**, and every camera the phone reports (for example Back Ultra Wide, Back Telephoto). Pick one while running and the camera restarts on it. iOS hides the camera names until you have tapped START once and allowed the camera; before that they show as "Camera 1, 2…". If a chosen camera will not open, the app falls back to the automatic back camera and says so in the sound log.
