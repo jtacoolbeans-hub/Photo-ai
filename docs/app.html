@@ -239,6 +239,7 @@
 <div id="reader" hidden>
   <div class="rbar"><button id="rClose">✕ Close</button><span><button id="rSmall">A−</button><button id="rBig">A+</button></span></div>
   <div id="rBody"><div id="rCard"></div><div id="rAnswer"></div><div id="rInfo" class="hint"></div>
+    <details id="rSentBox" hidden><summary>The picture that was sent (tap to enlarge)</summary><img id="rSent" alt="" style="width:100%;border-radius:8px;margin-top:8px" onclick="window.open(this.src)"></details>
     <details><summary>Raw reply</summary><pre id="rRaw"></pre></details></div>
 </div>
 
@@ -352,6 +353,9 @@
     <div><label>Upload size (longest side, px)</label><input type="number" data-k="maxSide" min="512" max="4032" step="64"></div>
     <div><label>JPEG quality (50–95)</label><input type="number" data-k="jpegQuality" min="50" max="95"></div>
   </div>
+  <label class="chk"><input type="checkbox" data-k="enhance"> Enhance the picture before sending (brighten dark corners, make paper white, sharpen writing, merge a few frames)</label>
+  <label>Frames to merge (1–10; more = cleaner in dim light, slightly slower)</label>
+  <input type="number" data-k="enhanceFrames" min="1" max="10" step="1">
 </details>
 
 <details>

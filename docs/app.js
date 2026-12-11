@@ -14,7 +14,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.25.0';
+const APP_VERSION = '1.26.0';
 const MIN_WORKER_VERSION = 5;
 const RECOMMENDED_WORKER_VERSION = 12; // 12 = several keys per provider + Groq-timeout crash fix; 11 = Claude, Groq and Gemini in the order you choose
 
@@ -128,7 +128,7 @@ const DEFAULTS = {
   voiceEngine: 'device', dgVoice: 'aura-2-thalia-en', cfModel: '@cf/deepgram/aura-1', cfVoice: 'luna', ttsVoice: 'Kore', ttsModel: 'gemini-2.5-flash-preview-tts, gemini-2.5-pro-preview-tts',
   voiceOrder: ['device', 'dg', 'cf', 'gemini'], voiceOn: { device: true, dg: true, cf: true, gemini: true }, mathSpeech: true, // voice priority blocks
   maxVoiceChars: 500, deviceFallback: true, cacheClips: true, deviceMode: 4, pauseLoopForSpeech: true, audioSessionMode: 'playback', freezeMode: 'speech',
-  maxSide: 2048, jpegQuality: 85,
+  maxSide: 2048, jpegQuality: 85, enhance: true, enhanceFrames: 6,
   timeoutSec: 8, stallLine: 'Great question. Give me just a second with that one.',
   lateAnswer: true, lateSec: 15, retryNone: 1,
   voiceURI: '', deviceRate: 0.9, toneVol: 0.3, voiceVol: 1, sayReason: true, softFloor: 25,
@@ -1439,6 +1439,7 @@ function measureSharpness(r) {
   if (shCanvas.width !== w || shCanvas.height !== h) { shCanvas.width = w; shCanvas.height = h; }
   shCtx.drawImage(video, r.sx, r.sy, r.sw, r.sh, 0, 0, w, h);
   const g = greyOf(shCtx, w, h);
+  lastGrey = { g, w, h };
   let s = 0, s2 = 0, n = 0;
   for (let y = 1; y < h - 1; y++) for (let x = 1, k = y * w + 1; x < w - 1; x++, k++) {
     const l = g[k - w] + g[k + w] + g[k - 1] + g[k + 1] - 4 * g[k];
@@ -1450,6 +1451,105 @@ function grabBest(r) {
   const scale = Math.min(1, (+S.maxSide || 2048) / Math.max(r.sw, r.sh));
   bestCanvas.width = Math.round(r.sw * scale); bestCanvas.height = Math.round(r.sh * scale);
   bestCtx.drawImage(video, r.sx, r.sy, r.sw, r.sh, 0, 0, bestCanvas.width, bestCanvas.height);
+}
+// ---------------------------------------------------------------- picture enhancement (1.26)
+// The phone's own Camera app takes a still PHOTO: it merges several exposures, lifts the shadows and sharpens.
+// A web page only gets VIDEO frames, which are darker, noisier and softer. So the app does a little of the same:
+//   1. merges the last few frames of the held card (lined up first, so a shaky hand does not smear them),
+//   2. evens out the lighting (dark corners, one-sided lamp) so the paper is white and the writing dark,
+//   3. sharpens the writing a little.
+// It runs on the phone just before the picture is sent. Settings -> "Upload size" has the on/off switch.
+let lastGrey = null, stack = null, lastSentUrl = '';
+const stackTmp = document.createElement('canvas'), stackCtx = stackTmp.getContext('2d', { willReadFrequently: true });
+function alignShift(ref, cur) { // how far the card sits from where it was in the first frame (integer pixels of the 800px grey copy)
+  const w = ref.w, h = ref.h, R = 7, step = 4, m = R + 2; let best = Infinity, bx = 0, by = 0;
+  for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
+    let s = 0, n = 0;
+    for (let y = m; y < h - m; y += step) { const ro = y * w, co = (y + dy) * w + dx; for (let x = m; x < w - m; x += step) { s += Math.abs(ref.g[ro + x] - cur.g[co + x]); n++; } }
+    s /= n; if (s < best) { best = s; bx = dx; by = dy; }
+  }
+  return { dx: bx, dy: by, err: best };
+}
+function stackAdd(r, sh) { // called for every frame looked at while collecting
+  if (!S.enhance || !lastGrey) return;
+  const scale = Math.min(1, (+S.maxSide || 2048) / Math.max(r.sw, r.sh)), W = Math.round(r.sw * scale), H = Math.round(r.sh * scale);
+  if (!stack || stack.W !== W || stack.H !== H) {
+    let m = 0, c = 0; const g = lastGrey.g; for (let i = 0; i < g.length; i += 7) { m += g[i]; c++; } m /= c;
+    let dev = 0; for (let i = 0; i < g.length; i += 7) dev += Math.abs(g[i] - m);
+    stack = { W, H, acc: new Uint16Array(W * H * 3), cnt: new Uint8Array(W * H), n: 0, ref: lastGrey, maxSh: 0, contrast: dev / c };
+  }
+  stack.maxSh = Math.max(stack.maxSh, sh);
+  if (video.currentTime === stack.lastCT && stack.n > 0) return; // the camera has not delivered a new frame yet: the same noise twice helps nothing
+  stack.lastCT = video.currentTime;
+  if (stack.n >= Math.max(1, Math.min(10, +S.enhanceFrames || 6))) return;
+  if (sh < stack.maxSh * 0.6) return; // a clearly blurrier frame would only smear the result
+  let dx = 0, dy = 0;
+  if (stack.n > 0) {
+    const a = alignShift(stack.ref, lastGrey);
+    if (a.err > 0.7 * stack.contrast) return; // the card moved, not just wobbled: do not mix it in
+    dx = a.dx; dy = a.dy;
+  }
+  const k = W / lastGrey.w;
+  if (stackTmp.width !== W || stackTmp.height !== H) { stackTmp.width = W; stackTmp.height = H; } else stackCtx.clearRect(0, 0, W, H);
+  stackCtx.drawImage(video, r.sx, r.sy, r.sw, r.sh, Math.round(-dx * k), Math.round(-dy * k), W, H);
+  const d = stackCtx.getImageData(0, 0, W, H).data, acc = stack.acc, cnt = stack.cnt;
+  for (let i = 0, j = 0, p = 0; j < W * H; j++, i += 4, p += 3) if (d[i + 3] > 250) { acc[p] += d[i]; acc[p + 1] += d[i + 1]; acc[p + 2] += d[i + 2]; cnt[j]++; }
+  stack.n++;
+}
+function flattenLight(d, W, H) { // paper -> white everywhere, however unevenly it was lit
+  const N = W * H, Y = new Uint8Array(N);
+  for (let i = 0, j = 0; j < N; j++, i += 4) Y[j] = (77 * d[i] + 150 * d[i + 1] + 29 * d[i + 2]) >> 8;
+  const bs = Math.max(16, Math.round(W / 36)), gw = Math.ceil(W / bs), gh = Math.ceil(H / bs), bg = new Float32Array(gw * gh);
+  for (let by = 0; by < gh; by++) for (let bx = 0; bx < gw; bx++) { // the paper's brightness in each block = its 85th percentile (writing is darker than paper)
+    const h = new Uint16Array(64); let n = 0;
+    for (let y = by * bs; y < Math.min(H, (by + 1) * bs); y += 2) for (let x = bx * bs; x < Math.min(W, (bx + 1) * bs); x += 2) { h[Y[y * W + x] >> 2]++; n++; }
+    let a = 0, t = 0; const want = n * 0.85; for (t = 0; t < 64; t++) { a += h[t]; if (a >= want) break; }
+    bg[by * gw + bx] = t * 4 + 2;
+  }
+  for (let pass = 0; pass < 2; pass++) { // smooth the block map so there are no visible squares
+    const c = bg.slice();
+    for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) { let s = 0, n = 0; for (let yy = Math.max(0, y - 1); yy <= Math.min(gh - 1, y + 1); yy++) for (let xx = Math.max(0, x - 1); xx <= Math.min(gw - 1, x + 1); xx++) { s += c[yy * gw + xx]; n++; } bg[y * gw + x] = s / n; }
+  }
+  const TARGET = 232, gain = new Float32Array(gw * gh);
+  for (let i = 0; i < gain.length; i++) { const g = Math.min(4, Math.max(0.9, TARGET / Math.max(bg[i], 20))); gain[i] = 1 + 0.9 * (g - 1); }
+  for (let y = 0; y < H; y++) {
+    const fy = Math.min(gh - 1, Math.max(0, (y + 0.5) / bs - 0.5)), y0 = Math.floor(fy), y1 = Math.min(gh - 1, y0 + 1), wy = fy - y0;
+    for (let x = 0; x < W; x++) {
+      const fx = Math.min(gw - 1, Math.max(0, (x + 0.5) / bs - 0.5)), x0 = Math.floor(fx), x1 = Math.min(gw - 1, x0 + 1), wx = fx - x0;
+      const g = (gain[y0 * gw + x0] * (1 - wx) + gain[y0 * gw + x1] * wx) * (1 - wy) + (gain[y1 * gw + x0] * (1 - wx) + gain[y1 * gw + x1] * wx) * wy;
+      const i = (y * W + x) * 4;
+      d[i] = Math.min(255, d[i] * g); d[i + 1] = Math.min(255, d[i + 1] * g); d[i + 2] = Math.min(255, d[i + 2] * g);
+    }
+  }
+}
+function sharpenText(d, W, H) { // unsharp mask on brightness, with a small dead zone so noise is not boosted
+  const N = W * H, Y = new Float32Array(N), T = new Float32Array(N), B = new Float32Array(N), r = Math.max(1, Math.round(W / 900));
+  for (let i = 0, j = 0; j < N; j++, i += 4) Y[j] = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+  for (let y = 0; y < H; y++) { let s = 0; const o = y * W; for (let x = -r; x <= r; x++) s += Y[o + Math.min(W - 1, Math.max(0, x))];
+    for (let x = 0; x < W; x++) { T[o + x] = s / (2 * r + 1); s += Y[o + Math.min(W - 1, x + r + 1)] - Y[o + Math.max(0, x - r)]; } }
+  for (let x = 0; x < W; x++) { let s = 0; for (let y = -r; y <= r; y++) s += T[Math.min(H - 1, Math.max(0, y)) * W + x];
+    for (let y = 0; y < H; y++) { B[y * W + x] = s / (2 * r + 1); s += T[Math.min(H - 1, y + r + 1) * W + x] - T[Math.max(0, y - r) * W + x]; } }
+  for (let i = 0, j = 0; j < N; j++, i += 4) {
+    const df = Y[j] - B[j], a = Math.abs(df) - 2; if (a <= 0) continue;
+    const v = (df < 0 ? -a : a) * 0.9;
+    d[i] = Math.min(255, Math.max(0, d[i] + v)); d[i + 1] = Math.min(255, Math.max(0, d[i + 1] + v)); d[i + 2] = Math.min(255, Math.max(0, d[i + 2] + v));
+  }
+}
+function enhanceBest() { // turns bestCanvas into the picture that gets sent; returns a short note for the log
+  const st = stack; stack = null;
+  if (!S.enhance) return '';
+  const W = bestCanvas.width, H = bestCanvas.height; if (W < 16 || H < 16) return '';
+  const t0 = performance.now(); let img, note;
+  if (st && st.W === W && st.H === H && st.n >= 2) {
+    img = bestCtx.createImageData(W, H); const o = img.data;
+    for (let j = 0, p = 0, i = 0; j < W * H; j++, p += 3, i += 4) { const c = st.cnt[j] || 1; o[i] = st.acc[p] / c; o[i + 1] = st.acc[p + 1] / c; o[i + 2] = st.acc[p + 2] / c; o[i + 3] = 255; }
+    note = st.n + ' frames merged';
+  } else { img = bestCtx.getImageData(0, 0, W, H); note = 'single frame'; }
+  flattenLight(img.data, W, H); sharpenText(img.data, W, H);
+  bestCtx.putImageData(img, 0, 0);
+  note += ' · ' + Math.round(performance.now() - t0) + ' ms';
+  sev('picture enhanced: ' + note);
+  return note;
 }
 function thumbOf(canvas, max = 480) {
   const s = Math.min(1, max / Math.max(canvas.width, canvas.height));
@@ -1510,7 +1610,7 @@ function tick() {
     if (!pg.present) softSince = 0;
     const allowed = !needChange && Date.now() >= nextAutoAt;
     if (allowed && stillCount >= S.stillFrames) {
-      collect = { n: 0, best: -1, forced: false, source: 'auto', motion };
+      stack = null; collect = { n: 0, best: -1, forced: false, source: 'auto', motion };
       phase = 'collect';
     }
   }
@@ -1519,8 +1619,9 @@ function tick() {
     else {
       const sh = measureSharpness(r); lastSharp = sh;
       if (sh > collect.best) { collect.best = sh; grabBest(r); }
+      stackAdd(r, sh);
       collect.n++;
-      if (collect.n >= (collect.forced ? 3 : S.windowFrames)) {
+      if (collect.n >= (collect.forced ? (S.enhance ? Math.max(3, Math.min(5, +S.enhanceFrames || 3)) : 3) : Math.max(+S.windowFrames || 1, S.enhance ? Math.min(10, +S.enhanceFrames || 0) : 0))) {
         const c = collect; collect = null;
         if (c.forced || c.best >= S.sharpMin) { softSince = 0; phase = 'busy'; handleCapture(c); }
         else {
@@ -1573,7 +1674,7 @@ function forceCapture(source = 'button') {
     stopCurrent('capture override (' + source + ')');
   }
   lastForceAt = Date.now();
-  collect = { n: 0, best: -1, forced: true, source, motion: lastMotion };
+  stack = null; collect = { n: 0, best: -1, forced: true, source, motion: lastMotion };
   phase = 'collect';
   loop();
 }
@@ -1599,10 +1700,10 @@ let frozen = false;
 function freezeView() {
   if (S.freezeMode === 'off' || !video.videoWidth) return;
   try {
-    const c = document.createElement('canvas'), w = 480;
+    const c = document.createElement('canvas'), w = 900;
     c.width = w; c.height = Math.round(w * video.videoHeight / video.videoWidth);
     c.getContext('2d').drawImage(video, 0, 0, c.width, c.height);
-    $('frozenShot').src = c.toDataURL('image/jpeg', 0.7);
+    $('frozenShot').src = c.toDataURL('image/jpeg', 0.8);
   } catch {}
   $('frozenShot').hidden = false; $('frozenTag').hidden = false;
   $('frozenTag').textContent = S.freezeMode === 'answer' ? '❄ Frozen until the answer arrives' : '❄ Frozen until the answer is spoken';
@@ -1623,14 +1724,15 @@ async function runCapture(c, my) {
   tone('captured');
   const t0 = performance.now();
   if (bestCanvas.width < 8 || bestCanvas.height < 8) throw new Error('empty picture');
+  const enh = enhanceBest();
   const q = Math.min(95, Math.max(50, +S.jpegQuality || 85)) / 100;
-  const dataUrl = bestCanvas.toDataURL('image/jpeg', q);
+  const dataUrl = bestCanvas.toDataURL('image/jpeg', q); lastSentUrl = dataUrl;
   const entry = {
     t: Date.now(), trigger: c.source, sharp: Math.round(c.best), motion: +c.motion.toFixed(1),
     w: bestCanvas.width, h: bestCanvas.height, kb: Math.round(dataUrl.length * 0.75 / 1024),
     thumb: thumbOf(bestCanvas), cam: video.videoWidth + '×' + video.videoHeight,
     frameAge: Math.round(performance.now() - lastFrameAt),
-    pagePct: Math.round((lastPage.frac || 0) * 100), pageNote: lastPage.reason || '', soft: !!c.soft,
+    pagePct: Math.round((lastPage.frac || 0) * 100), pageNote: lastPage.reason || '', soft: !!c.soft, enh,
   };
   readCount++;
   setState('thinking');
@@ -1930,6 +2032,7 @@ function renderReader() {
   $('rAnswer').style.fontSize = readerPx + 'px';
   $('rRaw').textContent = f.raw || '';
   $('rInfo').textContent = f.info || '';
+  $('rSent').src = lastSentUrl || ''; $('rSentBox').hidden = !lastSentUrl;
 }
 function openReader() { renderReader(); $('reader').hidden = false; }
 function closeReader() { $('reader').hidden = true; }

@@ -538,3 +538,15 @@ lighting.
 ## Choosing the camera (app 1.25)
 
 Settings → **Camera & crop → Camera**: **Back camera (automatic)**, **Back ultra-wide camera**, and any other back camera the phone reports (for example Telephoto). There is no front camera option. The ultra-wide is found by name; iOS only shows camera names after the camera has been allowed, so on the first START it opens the normal back camera and then switches to the ultra-wide by itself a moment later. If the phone has no ultra-wide, it says so and keeps the normal back camera. Allow the camera in Safari's Website Settings, or iOS hides the other cameras.
+
+## Picture enhancement (app 1.26)
+
+The phone's own Camera app takes a still *photo*: it merges several exposures, lifts the shadows and sharpens. A web page only gets *video* frames, which are darker, noisier and softer, and that is why a card can look clear in the Camera app but muddy in the live view. The app now does a small version of the same thing on the phone, just before the picture is sent:
+
+1. **Merges the last few frames** of the held card (6 for automatic reads, 5 for CAPTURE NOW), lined up first so a shaky hand does not smear them. This cuts the grain.
+2. **Evens out the lighting**: dark corners and one-sided lamp light are flattened so the paper is white and the writing dark.
+3. **Sharpens the writing** a little.
+
+Settings → Upload size → **Enhance the picture before sending** (on by default) and **Frames to merge** (1–10). The Reader now has "The picture that was sent" so you can see exactly what the AI got. The picture frozen on screen after a capture is only a small preview, not the sent picture, so do not judge sharpness from it. No Worker update needed.
+
+In dim light also try 10 fps (Camera & crop → frame rate: a lower rate lets the camera expose longer), the torch, and the main lens instead of the ultra-wide.
