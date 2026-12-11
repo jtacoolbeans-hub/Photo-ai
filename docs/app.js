@@ -14,7 +14,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.26.0';
+const APP_VERSION = '1.26.1';
 const MIN_WORKER_VERSION = 5;
 const RECOMMENDED_WORKER_VERSION = 12; // 12 = several keys per provider + Groq-timeout crash fix; 11 = Claude, Groq and Gemini in the order you choose
 
@@ -1470,8 +1470,14 @@ function alignShift(ref, cur) { // how far the card sits from where it was in th
   }
   return { dx: bx, dy: by, err: best };
 }
+let enhanceBroken = false;
 function stackAdd(r, sh) { // called for every frame looked at while collecting
-  if (!S.enhance || !lastGrey) return;
+  if (!S.enhance || enhanceBroken || !lastGrey) return;
+  try { stackAddNow(r, sh); }
+  catch (e) { enhanceBroken = true; stack = null; sev('picture enhancement switched off for this session — frame merge failed: ' + (e && e.message || e)); }
+}
+function stackAddNow(r, sh) {
+  const t0 = performance.now();
   const scale = Math.min(1, (+S.maxSide || 2048) / Math.max(r.sw, r.sh)), W = Math.round(r.sw * scale), H = Math.round(r.sh * scale);
   if (!stack || stack.W !== W || stack.H !== H) {
     let m = 0, c = 0; const g = lastGrey.g; for (let i = 0; i < g.length; i += 7) { m += g[i]; c++; } m /= c;
@@ -1494,7 +1500,7 @@ function stackAdd(r, sh) { // called for every frame looked at while collecting
   stackCtx.drawImage(video, r.sx, r.sy, r.sw, r.sh, Math.round(-dx * k), Math.round(-dy * k), W, H);
   const d = stackCtx.getImageData(0, 0, W, H).data, acc = stack.acc, cnt = stack.cnt;
   for (let i = 0, j = 0, p = 0; j < W * H; j++, i += 4, p += 3) if (d[i + 3] > 250) { acc[p] += d[i]; acc[p + 1] += d[i + 1]; acc[p + 2] += d[i + 2]; cnt[j]++; }
-  stack.n++;
+  stack.n++; stack.ms = (stack.ms || 0) + (performance.now() - t0);
 }
 function flattenLight(d, W, H) { // paper -> white everywhere, however unevenly it was lit
   const N = W * H, Y = new Uint8Array(N);
@@ -1537,13 +1543,17 @@ function sharpenText(d, W, H) { // unsharp mask on brightness, with a small dead
 }
 function enhanceBest() { // turns bestCanvas into the picture that gets sent; returns a short note for the log
   const st = stack; stack = null;
-  if (!S.enhance) return '';
+  if (!S.enhance || enhanceBroken) return '';
+  try { return enhanceBestNow(st); }
+  catch (e) { enhanceBroken = true; sev('picture enhancement switched off for this session — ' + (e && e.message || e)); return 'failed'; }
+}
+function enhanceBestNow(st) {
   const W = bestCanvas.width, H = bestCanvas.height; if (W < 16 || H < 16) return '';
   const t0 = performance.now(); let img, note;
   if (st && st.W === W && st.H === H && st.n >= 2) {
     img = bestCtx.createImageData(W, H); const o = img.data;
     for (let j = 0, p = 0, i = 0; j < W * H; j++, p += 3, i += 4) { const c = st.cnt[j] || 1; o[i] = st.acc[p] / c; o[i + 1] = st.acc[p + 1] / c; o[i + 2] = st.acc[p + 2] / c; o[i + 3] = 255; }
-    note = st.n + ' frames merged';
+    note = st.n + ' frames merged (' + Math.round(st.ms / st.n) + ' ms each)';
   } else { img = bestCtx.getImageData(0, 0, W, H); note = 'single frame'; }
   flattenLight(img.data, W, H); sharpenText(img.data, W, H);
   bestCtx.putImageData(img, 0, 0);
