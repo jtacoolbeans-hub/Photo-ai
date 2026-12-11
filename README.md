@@ -554,3 +554,9 @@ In dim light also try 10 fps (Camera & crop → frame rate: a lower rate lets th
 ## Sideways pictures and camera trouble (app 1.27)
 - iOS sometimes sends the camera's own sideways (landscape) picture while the phone is held upright, often when it points down at a desk. The app now turns that picture upright (Settings → Camera & crop → Sideways picture: quarter turn left / right / off), so the live view, crop box and the photo sent all stay upright.
 - The old 720p "safe mode" is gone: it dropped your lens choice, cropped the view and never ended. If the camera needs a second restart within 30 s, the app now asks for a slightly smaller picture of the same shape (75%, then 67% of your chosen size, e.g. 1920×1440 → 1440×1080 → 1280×960) on the same lens. When idle it climbs back up one step at a time (after 90 s, then 3 min, up to 10 min). Each answer card shows "REDUCED RES" in its camera line while it is below your chosen size.
+
+## Protecting credits and picture quality (app 1.27)
+- **Doubled text fixed.** The frame merge (1.26) mixed in frames the hand had moved between. It now only merges frames that line up within about one pixel; otherwise it sends the single sharpest frame.
+- **Blur floor.** Pictures below sharpness 40 are held back (it was effectively 12). Manual capture is never held back.
+- **Auto stops itself.** After 3 unusable automatic answers in a row ("please reposition", unreadable, failed), or 12 automatic reads in 10 minutes, auto pauses with a note. Both limits are in Settings next to "Minimum seconds between automatic reads" (0 = off). Capture-now and the earbud buttons are never limited.
+- **Dark picture** (pocket, bag, covered lens) is never read automatically, and "picture black" camera restarts back off instead of firing every 21 s.

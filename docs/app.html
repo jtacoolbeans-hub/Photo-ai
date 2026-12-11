@@ -607,6 +607,11 @@
   <input type="number" data-k="changeThresh" min="1" max="60" step="0.5">
   <label>Minimum seconds between automatic reads</label>
   <input type="number" data-k="cooldownSec" min="0" max="60">
+  <label>Stop auto reads after this many unusable answers in a row (0 = never)</label>
+  <input type="number" data-k="autoBadStop" min="0" max="20">
+  <label>Most automatic reads in 10 minutes (0 = no limit)</label>
+  <input type="number" data-k="autoCap" min="0" max="100">
+  <div class="hint">Automatic reads cost AI credits. These two stop auto before a bad hold, a dark pocket or a loop can burn through them. Capture-now and the earbud buttons are never limited.</div>
 </details>
 
 <details>

@@ -131,7 +131,7 @@ const DEFAULTS = {
   maxSide: 2048, jpegQuality: 85, enhance: true, enhanceFrames: 6,
   timeoutSec: 8, stallLine: 'Great question. Give me just a second with that one.',
   lateAnswer: true, lateSec: 15, retryNone: 1,
-  voiceURI: '', deviceRate: 0.9, toneVol: 0.3, voiceVol: 1, sayReason: true, softFloor: 25,
+  voiceURI: '', deviceRate: 0.9, toneVol: 0.3, voiceVol: 1, sayReason: true, softFloor: 40, autoCap: 12, autoBadStop: 3,
   schedOn: false, schedStart: '19:00', schedStop: '22:00', schedDays: [1, 1, 1, 1, 1, 1, 1], schedArm: true, speakQuestion: false, thinkTicks: true,
   btnSingle: 'toggle', btnDouble: 'capture', btnTriple: 'repeat', autoArm: false, keyboard: true, gamepad: true, binds: {}, sayReady: true, pressOverrides: true,
   camId: '', res: '1920x1440', camFps: 15, zoom: null, torch: false,
@@ -144,12 +144,13 @@ for (const k of CUE_KEYS) DEFAULTS['cue_' + k] = 'tone';
 
 // ---------------------------------------------------------------- settings
 const LS_KEY = 'cardAssistant.settings.v1';
-const SETTINGS_VER = 14;
+const SETTINGS_VER = 15;
 let S = loadSettings();
 function loadSettings() {
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem(LS_KEY) || '{}'); } catch {}
   if ((saved.v || 1) < SETTINGS_VER) {
+    if ((saved.v || 1) < 15 && saved.softFloor === 25) delete saved.softFloor; // 1.27: the old blur floor let pictures with sharpness 11–19 through
     if ((saved.v || 1) < 14 && (saved.deviceMode === 1 || saved.deviceMode == null)) saved.deviceMode = 4; // 1.14.1: silence everything else while the iPhone voice talks
     // Older versions saved every default as if you had chosen it. Drop anything still equal to an OLD
     // default so the improved defaults apply. Values you really changed are kept.
@@ -1161,12 +1162,13 @@ setInterval(() => {
   if (!track || track.readyState !== 'live') restartCamera('camera stopped');
   else if (mutedSince && now - mutedSince > 3000) restartCamera('camera muted by iOS');
   else if (frozen) restartCamera('picture frozen');
-  else if (blackSince && now - blackSince > 4000) restartCamera('picture black');
+  else if (blackSince && now - blackSince > 4000 * Math.pow(2, Math.min(4, blackRestarts))) { blackRestarts++; restartCamera('picture black'); } // in a pocket it stays black: ask less and less often
   else if (!showing && !restarting && !camBusy && frameShrunk()) { if (!shrunkSince) shrunkSince = now; if (now - shrunkSince > 3000) { shrunkSince = 0; sev('picture is a small box inside black — restarting the camera'); restartCamera('picture shrunk'); } }
   else shrunkSince = 0;
+  if (!blackSince) blackRestarts = 0;
 }, 1500);
 // After a camera restart iOS sometimes sends frames where the real picture sits small inside a black border. The crop box and page check then look at the wrong place.
-let shrunkSince = 0; const shrinkCv = document.createElement('canvas'); shrinkCv.width = shrinkCv.height = 40;
+let blackRestarts = 0, shrunkSince = 0; const shrinkCv = document.createElement('canvas'); shrinkCv.width = shrinkCv.height = 40;
 function frameShrunk() {
   if (!video.videoWidth || video.paused) return false;
   try {
@@ -1460,6 +1462,7 @@ function measureMotion(r) {
   lastRGBA = { data: d, w, h };
   feedLearnEmpty(g, w, h);
   let bright = 0; for (let i = 0; i < g.length; i++) bright += g[i];
+  lastBright = bright / g.length;
   if (bright / g.length < 2) { if (!blackSince) blackSince = performance.now(); } else blackSince = 0;
   let m = 0;
   if (prevGrey && prevGrey.length === g.length) { for (let i = 0; i < g.length; i++) m += Math.abs(g[i] - prevGrey[i]); m /= g.length; }
@@ -1493,7 +1496,7 @@ function grabBest(r) {
 //   2. evens out the lighting (dark corners, one-sided lamp) so the paper is white and the writing dark,
 //   3. sharpens the writing a little.
 // It runs on the phone just before the picture is sent. Settings -> "Upload size" has the on/off switch.
-let lastGrey = null, stack = null, lastSentUrl = '';
+let lastGrey = null, stack = null, lastSentUrl = '', lastBright = 255;
 const stackTmp = document.createElement('canvas'), stackCtx = stackTmp.getContext('2d', { willReadFrequently: true });
 function alignShift(ref, cur) { // how far the card sits from where it was in the first frame (integer pixels of the 800px grey copy)
   const w = ref.w, h = ref.h, R = 7, step = 4, m = R + 2; let best = Infinity, bx = 0, by = 0;
@@ -1526,7 +1529,7 @@ function stackAddNow(r, sh) {
   let dx = 0, dy = 0;
   if (stack.n > 0) {
     const a = alignShift(stack.ref, lastGrey);
-    if (a.err > 0.7 * stack.contrast) return; // the card moved, not just wobbled: do not mix it in
+    if (a.err > 0.3 * stack.contrast || Math.abs(a.dx) > 1 || Math.abs(a.dy) > 1) return; // moved even slightly: mixing it in would double the writing (ghosting), so leave it out
     dx = a.dx; dy = a.dy;
   }
   const k = W / lastGrey.w;
@@ -1650,7 +1653,7 @@ function tick() {
   if (motion > S.changeThresh && motion < 255) { needChange = false; softSince = 0; if (phase === 'busy') movedWhileBusy = true; } // card moved / changed
 
   if (phase === 'watch') {
-    stillCount = still && pg.present ? stillCount + 1 : 0; // nothing is read until a page is in view and still
+    stillCount = still && pg.present && lastBright >= 35 ? stillCount + 1 : 0; // a dark picture (pocket, bag, lens covered) is never a card // nothing is read until a page is in view and still
     if (!pg.present) softSince = 0;
     const allowed = !needChange && Date.now() >= nextAutoAt;
     if (allowed && stillCount >= S.stillFrames) {
@@ -1659,7 +1662,7 @@ function tick() {
     }
   }
   if (phase === 'collect') {
-    if (!collect.forced && (!still || !pg.present)) { phase = 'watch'; collect = null; stillCount = 0; }
+    if (!collect.forced && (!still || !pg.present || lastBright < 35)) { phase = 'watch'; collect = null; stillCount = 0; }
     else {
       const sh = measureSharpness(r); lastSharp = sh;
       if (sh > collect.best) { collect.best = sh; grabBest(r); }
@@ -1673,7 +1676,7 @@ function tick() {
           // then send it anyway: a nearly blank card or a card with one word has few sharp edges but still counts.
           const waited = softSince ? Date.now() - softSince : 0;
           if (!softSince) softSince = Date.now();
-          const floor = Math.min(+S.softFloor || 0, (+S.sharpMin || 0) * 0.6); // never send a picture blurrier than this: it only wastes a request and gets "please reposition"
+          const floor = +S.softFloor || 0; // never send a picture blurrier than this: it only wastes a request and gets "please reposition"
           if (waited >= (+S.focusWaitSec || 0) * 1000 && c.best < floor) {
             skipNote = 'Too blurry to send (sharpness ' + Math.round(c.best) + ', needs at least ' + Math.round(floor) + ') — hold it steadier, closer or in better light'; skipNoteAt = Date.now();
             if (Date.now() - lastBlurCue > 6000) { lastBlurCue = Date.now(); sev('not sent: too blurry (' + Math.round(c.best) + ' < ' + Math.round(floor) + ')'); tone('skipped'); }
@@ -1826,6 +1829,7 @@ async function runCapture(c, my) {
     if (netVoice() && isParallel(voiceOrder()[0])) itemTexts(parsed.items).forEach((t) => voiceChunks(t).forEach((c) => voiceJob(c, { engine: voiceOrder()[0] }))); // start making the voice now
   }
   logCapture(entry); // logged BEFORE speaking, so it is saved even if something interrupts the speech
+  if (c.source === 'auto') spendGuard(res, parsed);
   showLast(entry);
 
   if (next === 'retry') { noneRetries++; await tone('skipped'); if (gone()) return; setSub(); finish(false, true); } // try again with the next still window
@@ -1841,6 +1845,20 @@ async function runCapture(c, my) {
   }
 }
 
+// Automatic reads cost AI credits: stop them when they are clearly not working, or when too many happen in a short time.
+let autoTimes = [], autoBad = 0;
+function spendGuard(res, parsed) {
+  const now = Date.now(); autoTimes = autoTimes.filter((t) => now - t < 600000); autoTimes.push(now);
+  const useless = !res.ok || !parsed || /reposition|unreadable|cannot (reliably )?(read|extract|determine)|too blurr/i.test(res.text || '');
+  autoBad = useless ? autoBad + 1 : 0;
+  let why = '';
+  if (+S.autoBadStop && autoBad >= +S.autoBadStop) why = autoBad + ' automatic reads in a row could not be used (blurry, cut off or no card)';
+  else if (+S.autoCap && autoTimes.length >= +S.autoCap) why = autoTimes.length + ' automatic reads in 10 minutes';
+  if (!why) return;
+  autoBad = 0; autoTimes = [];
+  skipNote = 'Auto reads paused: ' + why + '. Tap AUTO to start again.'; skipNoteAt = Date.now(); sev('auto paused to save credits: ' + why);
+  if (armed) setArmed(false);
+}
 function finish(waitForChange, retry = false) {
   const wasFrozen = frozen;
   unfreezeView();
