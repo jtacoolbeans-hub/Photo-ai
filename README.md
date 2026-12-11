@@ -560,3 +560,10 @@ In dim light also try 10 fps (Camera & crop → frame rate: a lower rate lets th
 - **Blur floor.** Pictures below sharpness 40 are held back (it was effectively 12). Manual capture is never held back.
 - **Auto stops itself.** After 3 unusable automatic answers in a row ("please reposition", unreadable, failed), or 12 automatic reads in 10 minutes, auto pauses with a note. Both limits are in Settings next to "Minimum seconds between automatic reads" (0 = off). Capture-now and the earbud buttons are never limited.
 - **Dark picture** (pocket, bag, covered lens) is never read automatically, and "picture black" camera restarts back off instead of firing every 21 s.
+
+## Settings redesign, schedule gate, volume limit (app 1.28)
+- **Settings** now open as an iPhone-style list (Settings button, top right of the app). Each row opens one page; the small back button is in the top-left corner (iOS swipe-back works too). Pages are renamed in plain words: Connection, AI readers & prompt, Slow answers, Voice & sounds, Earbud buttons, 8BitDo & keyboard, Schedule, Camera, Auto-read sensitivity, Battery & heat, About & reset. `app.html#settings` opens it directly (the home page has a Settings row).
+- **Home** button: small "‹ Home" top-left on the app, the Phase 0 test page and the log (the wide bottom "Back to main menu" button is gone). The home page got a cleaner layout.
+- **Schedule gate:** with the schedule on, automatic reads are blocked before the start time (nothing is snapped or sent). At the start time the app asks you to confirm ("Go live"); tap the button, press AUTO, or use your earbud/8BitDo toggle press. Capture now and your 8BitDo / earbud capture buttons are never blocked. Setting: "Ask me to confirm before going live" (on by default).
+- **Volume limit 50%:** the Volume slider and buttons can never go above the limit (Settings → Voice & sounds → Volume limit; default 50%, change it to 100% for no limit). A saved volume above 50% is lowered to 50% once.
+- **Scrolling:** the Reader and Settings scroll on their own (the page behind is locked while they are open), and a section you expand scrolls itself into view.

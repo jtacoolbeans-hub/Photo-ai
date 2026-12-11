@@ -147,6 +147,32 @@
   .aswitch input:checked + i { background:var(--ok); } .aswitch input:checked + i::after { transform:translateX(18px); }
   .aswitch input:focus-visible + i { outline:2px solid var(--acc); outline-offset:2px; }
   .abody { margin-top:6px; border-top:1px solid var(--line); padding-top:4px; }
+
+  /* top corner buttons */
+  .navrow { display:flex; justify-content:space-between; align-items:center; margin:-6px -8px 4px; }
+  .navbtn { margin:0; min-height:36px; padding:0 8px; background:none; border:0; color:var(--acc); font-size:17px; font-weight:500; border-radius:10px; }
+  /* Settings: an iPhone-style list that opens one page at a time */
+  body.lock { overflow:hidden; }
+  #sx { position:fixed; inset:0; z-index:60; background:#000; display:flex; flex-direction:column; height:100dvh; }
+  .snav { display:grid; grid-template-columns:1fr auto 1fr; align-items:center; padding:calc(env(safe-area-inset-top) + 4px) 8px 4px;
+          background:rgba(0,0,0,.9); -webkit-backdrop-filter:blur(16px); backdrop-filter:blur(16px); border-bottom:1px solid var(--line); }
+  .snav .navbtn { justify-self:start; } #sTitle { font:600 17px var(--serif); text-align:center; }
+  #sBody { flex:1; min-height:0; overflow-y:auto; -webkit-overflow-scrolling:touch; overscroll-behavior:contain; touch-action:pan-y; padding:0 14px calc(env(safe-area-inset-bottom) + 48px); }
+  .sbig { font:800 34px/1.1 var(--serif); letter-spacing:-.025em; margin:14px 4px 18px; }
+  .sgroup { background:var(--card); border-radius:14px; overflow:hidden; margin:0 0 22px; }
+  .srow { display:flex; align-items:center; gap:14px; width:100%; min-height:60px; padding:8px 14px; margin:0; text-align:left; background:none; border:0; border-radius:0;
+          color:var(--fg); font-weight:400; border-bottom:1px solid var(--line); }
+  .srow:last-child { border-bottom:0; } .srow:active { background:var(--card2); transform:none; }
+  .srow::after { content:''; flex:0 0 auto; width:8px; height:8px; margin-left:auto; border-right:2px solid #5a5650; border-bottom:2px solid #5a5650; transform:rotate(-45deg); }
+  .sico { flex:0 0 32px; width:32px; height:32px; border-radius:8px; display:grid; place-items:center; font-size:17px; }
+  .stxt b { display:block; font-weight:500; font-size:16.5px; } .stxt small { display:block; color:var(--mut); font-size:12.5px; margin-top:1px; }
+  .spage { background:var(--card); border-radius:16px; padding:2px 16px 18px; margin:14px 0 12px; }
+  .spage#pg-root { background:none; padding:0; margin:0; }
+  .spage > h2:first-child { margin-top:14px; }
+  /* schedule: confirm going live */
+  #goLive { margin:10px 0; padding:16px; border-radius:var(--r-md); background:#07140b; border:1px solid color-mix(in srgb, var(--ok) 55%, transparent); text-align:center; }
+  #goLive b { font:600 18px var(--serif); color:var(--ok); display:block; margin-bottom:4px; } #goLive button { margin-top:10px; }
+  #standby { margin:10px 0 0; padding:10px 12px; border-radius:var(--r-sm); background:var(--card2); color:var(--mut); font-size:13px; text-align:center; }
   [hidden] { display:none !important; }
   #frozenShot { position:absolute; inset:0; width:100%; height:100%; z-index:1; }
   #cropBox { z-index:2; }
@@ -164,10 +190,10 @@
   .ahead { display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; }
   .ahead h2 { margin:0; } .ahead button { margin:0; padding:0 12px; min-height:36px; font-size:13px; background:none; }
   #answerBody { max-height:40vh; overflow-y:auto; -webkit-overflow-scrolling:touch; overscroll-behavior:contain; }
-  #reader { position:fixed; inset:0; z-index:70; background:#000; display:flex; flex-direction:column; }
+  #reader { position:fixed; inset:0; z-index:70; background:#000; display:flex; flex-direction:column; height:100dvh; }
   #reader .rbar { display:flex; justify-content:space-between; align-items:center; padding:calc(env(safe-area-inset-top) + 8px) 14px 8px; border-bottom:1px solid var(--line); }
   #reader .rbar button { margin:0 0 0 6px; }
-  #rBody { flex:1; overflow-y:auto; -webkit-overflow-scrolling:touch; padding:18px 18px calc(env(safe-area-inset-bottom) + 40px); }
+  #rBody { flex:1; min-height:0; overflow-y:scroll; overscroll-behavior:contain; touch-action:pan-y; -webkit-overflow-scrolling:touch; padding:18px 18px calc(env(safe-area-inset-bottom) + 40px); }
   #rCard { color:var(--mut); font-size:16px; margin-bottom:12px; } #rAnswer { font:600 23px/1.4 var(--serif); white-space:pre-wrap; word-break:break-word; text-wrap:pretty; }
   #rRaw { white-space:pre-wrap; word-break:break-word; font-size:13px; color:var(--mut); }
   .bindrow { display:grid; grid-template-columns:1fr auto auto; gap:4px 8px; align-items:center; margin-top:10px; font-size:14px; }
@@ -181,10 +207,12 @@
 <body>
 
 <header id="top">
+  <div class="navrow"><button id="btnBack" class="navbtn" type="button">‹ Home</button><button id="btnSettings" class="navbtn" type="button">Settings</button></div>
   <div id="state"><span id="dot"></span><span id="stateText">Not started</span></div>
   <div id="sub">Tap START to begin.</div>
 </header>
 
+<div id="goLive" hidden><b id="goLiveTitle">Schedule time</b><span id="goLiveTxt"></span><br><button id="btnGoLive" class="pri">Go live — start auto reads</button></div>
 <div id="resumeBox" hidden><b>Resume where you left off?</b>Tap anywhere or press any key (your 8BitDo works too) to start the camera again.<br><button id="resumeNo">No thanks</button></div>
 <section id="live">
   <div id="stage">
@@ -213,6 +241,7 @@
   <div class="hint" id="usageInfo"></div>
   </details>
 
+  <div id="standby" hidden></div>
   <div class="controls">
     <button id="btnStart" class="pri">▶ START<small>camera, sound, earbuds</small></button>
     <button id="btnArm" disabled>▶ AUTO<small>auto reads paused — tap to start</small></button>
@@ -243,19 +272,42 @@
     <details><summary>Raw reply</summary><pre id="rRaw"></pre></details></div>
 </div>
 
-<h2 class="settings-title">Settings</h2>
-<details>
-  <summary>Connection</summary>
+<div id="sx" hidden role="dialog" aria-label="Settings">
+  <div class="snav"><button id="sBack" class="navbtn" type="button">‹ <span id="sBackTxt">Done</span></button><div id="sTitle"></div><span></span></div>
+  <div id="sBody">
+<div class="spage" id="pg-root" data-title="Settings">
+  <h1 class="sbig">Settings</h1>
+  <div class="sgroup">
+    <button class="srow" data-go="conn"><span class="sico" style="background:#0a84ff">🔗</span><span class="stxt"><b>Connection</b><small>Worker address and token</small></span></button>
+    <button class="srow" data-go="ai"><span class="sico" style="background:#af52de">🧠</span><span class="stxt"><b>AI readers & prompt</b><small>Which AI answers, what it is asked, picture size</small></span></button>
+    <button class="srow" data-go="slow"><span class="sico" style="background:#ff9f0a">⏱</span><span class="stxt"><b>Slow answers</b><small>What it says while it waits</small></span></button>
+  </div>
+  <div class="sgroup">
+    <button class="srow" data-go="voice"><span class="sico" style="background:#ff375f">🔊</span><span class="stxt"><b>Voice & sounds</b><small>Voices, volume limit, audio check</small></span></button>
+    <button class="srow" data-go="ear"><span class="sico" style="background:#30d158">🎧</span><span class="stxt"><b>Earbud buttons</b><small>Press actions</small></span></button>
+    <button class="srow" data-go="keys"><span class="sico" style="background:#5e5ce6">🎮</span><span class="stxt"><b>8BitDo & keyboard</b><small>Your own buttons</small></span></button>
+  </div>
+  <div class="sgroup">
+    <button class="srow" data-go="sched"><span class="sico" style="background:#ff453a">📅</span><span class="stxt"><b>Schedule</b><small>Go-live time and days</small></span></button>
+    <button class="srow" data-go="cam"><span class="sico" style="background:#8e8e93">📷</span><span class="stxt"><b>Camera</b><small>Lens, resolution, zoom, crop</small></span></button>
+    <button class="srow" data-go="detect"><span class="sico" style="background:#64d2ff">🎚</span><span class="stxt"><b>Auto-read sensitivity</b><small>When auto decides to read</small></span></button>
+    <button class="srow" data-go="heat"><span class="sico" style="background:#34c759">🔋</span><span class="stxt"><b>Battery & heat</b><small>Keep the phone cool</small></span></button>
+  </div>
+  <div class="sgroup">
+    <button class="srow" data-go="about"><span class="sico" style="background:#8e8e93">ℹ️</span><span class="stxt"><b>About & reset</b><small>Version, reset everything</small></span></button>
+  </div>
+</div>
+
+<div class="spage" id="pg-conn" data-title="Connection" hidden>
   <label>Worker URL</label>
   <input type="text" data-k="workerUrl" placeholder="https://card-proxy.YOURNAME.workers.dev" autocapitalize="off" autocorrect="off">
   <label>App token (APP_TOKEN)</label>
   <input type="password" data-k="token" autocapitalize="off" autocorrect="off">
   <button id="btnTestConn">Test connection</button>
   <div id="connOut" class="mono hint"></div>
-</details>
+</div>
 
-<details>
-  <summary>Who reads the card (Claude, Groq, Gemini)</summary>
+<div class="spage" id="pg-ai" data-title="AI readers & prompt" hidden>
   <div class="hint">Top block answers first. If it's off, has no key in the Worker, fails or runs slow, the next one takes over. Use ▲ ▼ to change the order, the switch to turn one off, and tap a name for its settings.</div>
   <div id="answerBlocks" class="blocks">
     <div class="ablock" data-who="claude">
@@ -356,10 +408,9 @@
   <label class="chk"><input type="checkbox" data-k="enhance"> Enhance the picture before sending (brighten dark corners, make paper white, sharpen writing, merge a few frames)</label>
   <label>Frames to merge (1–10; more = cleaner in dim light, slightly slower)</label>
   <input type="number" data-k="enhanceFrames" min="1" max="10" step="1">
-</details>
+</div>
 
-<details>
-  <summary>Timeout &amp; stall line</summary>
+<div class="spage" id="pg-slow" data-title="Slow answers" hidden>
   <label>Speak the stall line after (seconds)</label>
   <input type="number" data-k="timeoutSec" min="2" max="30" step="0.5">
   <label class="chk"><input type="checkbox" data-k="sayReason"> Say the real reason (rate limit, too slow, no connection…) instead of the stall line</label>
@@ -370,10 +421,11 @@
   <input type="number" data-k="lateSec" min="0" max="40">
   <label>If Gemini says it can't read the card, re-capture this many times before stalling</label>
   <input type="number" data-k="retryNone" min="0" max="3">
-</details>
+</div>
 
-<details>
-  <summary>Speech &amp; sounds</summary>
+<div class="spage" id="pg-voice" data-title="Voice & sounds" hidden>
+  <label>Volume limit (the Volume slider on the main screen can never go above this)</label>
+  <select data-k="volCap"><option value="0.3">30%</option><option value="0.4">40%</option><option value="0.5">50% (default)</option><option value="0.6">60%</option><option value="0.8">80%</option><option value="1">100% (no limit)</option></select>
   <div class="acbox">
     <button id="btnAudioCheck" class="pri">🔊 Run audio check (about 20 s)</button>
     <div class="hint">Plays a beep, then each voice you have set up and the iPhone voice, numbered. Wear your earbuds, then tick the ones you heard and tap “Use what I heard”.</div>
@@ -475,10 +527,9 @@
   <div class="hint" id="vibNote"></div>
   <button id="btnTestVoice">Test voice</button><button id="btnCopyEvents">Copy sound log</button>
   <div class="hint mono" id="speechInfo"></div>
-</details>
+</div>
 
-<details>
-  <summary>Earbud buttons</summary>
+<div class="spage" id="pg-ear" data-title="Earbud buttons" hidden>
   <div class="hint">AirPods / most earbuds: single press = play/pause, double = next track, triple = previous track.
   This only works after START, while the app is open and nothing else is playing music.</div>
   <label>Single press</label>
@@ -495,10 +546,9 @@
     <option value="repeat">Repeat last answer</option><option value="stop">Stop / reset</option><option value="stopPause">Stop + pause auto</option><option value="none">Nothing</option></select>
   <label class="chk"><input type="checkbox" data-k="autoArm"> Turn auto reads on when I tap START</label>
   <div class="hint" id="mediaInfo"></div>
-</details>
+</div>
 
-<details>
-  <summary>Keyboard &amp; clicker</summary>
+<div class="spage" id="pg-keys" data-title="8BitDo & keyboard" hidden>
   <div class="hint">Works with a keyboard, or a Bluetooth page-turner / clicker paired to the phone. Click a blank part of the page first if keys seem ignored.</div>
   <label class="chk"><input type="checkbox" data-k="keyboard"> Keyboard shortcuts on</label>
   <table class="keys">
@@ -521,24 +571,24 @@
   <div id="bindList"></div>
   <div class="hint" id="learnMsg"></div>
   <div class="hint" id="padInfo">No controller seen yet — press a button on it.</div>
-</details>
+</div>
 
-<details>
-  <summary>Schedule (auto start &amp; stop)</summary>
-  <div class="hint">Starts the camera and auto reads at the start time, and turns everything off at the stop time — no tapping. <b>The app has to stay open</b> (iOS can't start a closed web page): open it, tap once anywhere, and leave the phone plugged in with the screen on. For no camera question to pop up: Safari <b>aA</b> → <b>Website Settings</b> → <b>Camera</b> → <b>Allow</b>.</div>
+<div class="spage" id="pg-sched" data-title="Schedule" hidden>
+  <div class="hint">Set when automatic reads are allowed. <b>Before the start time nothing is read automatically.</b> At the start time the app asks you to confirm, and turns the camera off at the stop time. <b>The app has to stay open</b> with the screen on (iOS can't start a closed web page): open it, tap once anywhere, and leave the phone plugged in. If Safari asks for the camera, tap aA → Website Settings → Camera → Allow.</div>
   <label class="chk"><input type="checkbox" data-k="schedOn"> Use the schedule</label>
   <div class="row">
     <div><label>Start at</label><input type="time" data-k="schedStart"></div>
     <div><label>Stop at</label><input type="time" data-k="schedStop"></div>
   </div>
   <div class="schedgrid" id="schedDays"></div>
-  <label class="chk"><input type="checkbox" data-k="schedArm"> Switch auto reads on when it starts</label>
+  <label class="chk"><input type="checkbox" data-k="schedConfirm"> Ask me to confirm before going live</label>
+  <div class="hint">Before the start time, automatic reads are blocked (nothing is snapped or sent). At the start time the app asks you to confirm; tap <b>Go live</b>, or press the AUTO button / your earbud's single press. <b>Capture now and your 8BitDo / earbud capture buttons always work</b>, schedule or not.</div>
+  <label class="chk"><input type="checkbox" data-k="schedArm"> Switch auto reads on when it starts (after you confirm)</label>
   <div class="hint" id="schedInfo"></div>
   <button id="btnEnd" type="button">■ End session now (camera off)</button>
-</details>
+</div>
 
-<details>
-  <summary>Camera &amp; crop</summary>
+<div class="spage" id="pg-cam" data-title="Camera" hidden>
   <label>Camera</label>
   <select id="camSel" data-k="camId"><option value="">Back camera (automatic)</option><option value="wide">Back ultra-wide camera</option></select>
   <div class="hint" id="camHint"></div>
@@ -560,10 +610,9 @@
   <label class="chk" id="torchRow" style="display:none"><input type="checkbox" data-k="torch"> Torch (flashlight) on</label>
   <label class="chk"><input type="checkbox" data-k="useCrop"> Use crop box (only the yellow area is checked and sent)</label>
   <div class="hint">Tap “Draw crop box” under the camera view, then drag a box around where the card sits.</div>
-</details>
+</div>
 
-<details>
-  <summary>Detection (stillness &amp; sharpness)</summary>
+<div class="spage" id="pg-detect" data-title="Auto-read sensitivity" hidden>
   <div class="hint">Watch the meters above while you place and hold a card to pick these numbers.</div>
   <label>After a capture, freeze the picture</label>
   <select data-k="freezeMode">
@@ -612,25 +661,25 @@
   <label>Most automatic reads in 10 minutes (0 = no limit)</label>
   <input type="number" data-k="autoCap" min="0" max="100">
   <div class="hint">Automatic reads cost AI credits. These two stop auto before a bad hold, a dark pocket or a loop can burn through them. Capture-now and the earbud buttons are never limited.</div>
-</details>
+</div>
 
-<details>
-  <summary>Heat &amp; battery</summary>
+<div class="spage" id="pg-heat" data-title="Battery & heat" hidden>
   <div class="row">
     <div><label>Checks/sec when disarmed</label><input type="number" data-k="idleFps" min="0.2" max="5" step="0.1"></div>
     <div><label>Checks/sec when armed &amp; waiting</label><input type="number" data-k="watchFps" min="0.5" max="10" step="0.5"></div>
     <div><label>Checks/sec while a card is settling</label><input type="number" data-k="activeFps" min="1" max="15"></div>
   </div>
   <div class="hint">Show mode turns the screen black and stops drawing the video, which saves power and heat.</div>
-</details>
+</div>
 
-<details>
-  <summary>About / reset</summary>
+<div class="spage" id="pg-about" data-title="About & reset" hidden>
   <div class="mono hint" id="about"></div>
   <button id="btnResetAll">Reset all settings</button>
-</details>
+</div>
 
-<div style="padding:8px 16px 28px"><button id="btnBack" type="button" style="width:100%">← Back to main menu</button></div>
+  </div>
+</div>
+
 
 <div id="show"><div class="tiny" id="showTxt"></div></div>
 

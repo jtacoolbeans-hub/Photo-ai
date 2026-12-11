@@ -14,7 +14,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.27.0';
+const APP_VERSION = '1.28.0';
 const MIN_WORKER_VERSION = 5;
 const RECOMMENDED_WORKER_VERSION = 12; // 12 = several keys per provider + Groq-timeout crash fix; 11 = Claude, Groq and Gemini in the order you choose
 
@@ -131,8 +131,8 @@ const DEFAULTS = {
   maxSide: 2048, jpegQuality: 85, enhance: true, enhanceFrames: 6,
   timeoutSec: 8, stallLine: 'Great question. Give me just a second with that one.',
   lateAnswer: true, lateSec: 15, retryNone: 1,
-  voiceURI: '', deviceRate: 0.9, toneVol: 0.3, voiceVol: 1, sayReason: true, softFloor: 40, autoCap: 12, autoBadStop: 3,
-  schedOn: false, schedStart: '19:00', schedStop: '22:00', schedDays: [1, 1, 1, 1, 1, 1, 1], schedArm: true, speakQuestion: false, thinkTicks: true,
+  voiceURI: '', deviceRate: 0.9, toneVol: 0.3, voiceVol: 0.5, volCap: 0.5, sayReason: true, softFloor: 40, autoCap: 12, autoBadStop: 3,
+  schedOn: false, schedStart: '19:00', schedStop: '22:00', schedDays: [1, 1, 1, 1, 1, 1, 1], schedArm: true, schedConfirm: true, speakQuestion: false, thinkTicks: true,
   btnSingle: 'toggle', btnDouble: 'capture', btnTriple: 'repeat', autoArm: false, keyboard: true, gamepad: true, binds: {}, sayReady: true, pressOverrides: true,
   camId: '', res: '1920x1440', camFps: 15, zoom: null, torch: false,
   rotate: 'left', useCrop: true, crop: { x: 0.1, y: 0.15, w: 0.8, h: 0.7 },
@@ -144,12 +144,13 @@ for (const k of CUE_KEYS) DEFAULTS['cue_' + k] = 'tone';
 
 // ---------------------------------------------------------------- settings
 const LS_KEY = 'cardAssistant.settings.v1';
-const SETTINGS_VER = 15;
+const SETTINGS_VER = 16;
 let S = loadSettings();
 function loadSettings() {
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem(LS_KEY) || '{}'); } catch {}
   if ((saved.v || 1) < SETTINGS_VER) {
+    if ((saved.v || 1) < 16 && saved.voiceVol > 0.5) saved.voiceVol = 0.5; // 1.28: volume is capped at 50% unless you raise the limit
     if ((saved.v || 1) < 15 && saved.softFloor === 25) delete saved.softFloor; // 1.27: the old blur floor let pictures with sharpness 11–19 through
     if ((saved.v || 1) < 14 && (saved.deviceMode === 1 || saved.deviceMode == null)) saved.deviceMode = 4; // 1.14.1: silence everything else while the iPhone voice talks
     // Older versions saved every default as if you had chosen it. Drop anything still equal to an OLD
@@ -220,6 +221,7 @@ function bindSettings() {
 function onSettingChanged(k) {
   if (k === 'camId' || k === 'res' || k === 'camFps') { resStep = 0; if (running) startCamera().catch((e) => { camNote = 'Camera error: ' + e.message; setSub(); }); }
   if (k === 'torch') applyTorch();
+  if (k === 'volCap') { showVol(); if (masterG) masterG.gain.value = vol(); }
   if (k === 'useCrop') drawCropBox();
   if (['stallLine', 'ttsVoice', 'ttsModel', 'cfModel', 'cfVoice', 'dgVoice', 'workerUrl', 'token'].includes(k)) { resetEngines(); checkWorker().then(prewarmVoice); }
   if (k === 'audioSessionMode') setAudioSession();
@@ -284,12 +286,13 @@ const CUES = [['start', 'App started'], ['ready', 'Armed'], ['disarmed', 'Disarm
 const CAN_VIBRATE = typeof navigator.vibrate === 'function';
 const VIBES = { start: [80], ready: [40, 40, 40], disarmed: [120], captured: [30], thinking: [15], answer: [60, 40, 60], failed: [200, 80, 200] };
 // App volume (on top of the phone's own volume): keys / controller / the − + buttons change it.
-const vol = () => Math.min(1, Math.max(0.05, +S.voiceVol || 1));
+const volMax = () => Math.min(1, Math.max(0.1, +S.volCap || 0.5)); // never louder than this share of full volume
+const vol = () => Math.min(volMax(), Math.min(1, Math.max(0.05, +S.voiceVol || 1)));
 let masterG = null;
 function masterGain() { const c = audioCtx(); if (!masterG || masterG.context !== c) { masterG = c.createGain(); masterG.connect(c.destination); } masterG.gain.value = vol(); return masterG; }
-function showVol() { const r = $('volRange'), t = $('volTxt'); if (r) r.value = Math.round(vol() * 100); if (t) t.textContent = 'Volume ' + Math.round(vol() * 100) + '%'; }
+function showVol() { const r = $('volRange'), t = $('volTxt'); if (r) { r.max = Math.round(volMax() * 100); r.min = 5; } if (r) r.value = Math.round(vol() * 100); if (t) t.textContent = 'Volume ' + Math.round(vol() * 100) + '%'; }
 function setVol(v, why = '') {
-  S.voiceVol = Math.min(1, Math.max(0.1, Math.round(v * 20) / 20)); saveSettings(); showVol();
+  S.voiceVol = Math.min(volMax(), Math.max(0.05, Math.round(v * 20) / 20)); saveSettings(); showVol();
   if (masterG) masterG.gain.value = vol();
   skipNote = 'Volume ' + Math.round(vol() * 100) + '%'; skipNoteAt = Date.now(); setSub(); sev('volume ' + Math.round(vol() * 100) + '% ' + why);
   if (!speaking && actx) beepNow('captured'); // a quick blip at the new level (it is not played over speech)
@@ -988,7 +991,7 @@ function earbud(press) {
 }
 function doAction(action, source) {
   if (!running) return;
-  if (action === 'toggle') setArmed(!armed);
+  if (action === 'toggle') setArmed(!armed, true);
   else if (action === 'capture') forceCapture(source);
   else if (action === 'repeat') repeatLast();
   else if (action === 'stop') stopCurrent(source);
@@ -1614,7 +1617,15 @@ let lastMotion = 0, lastSharp = 0, checks = 0, checksAt = performance.now(), fps
 let last = { q: '', a: '', text: '' };
 let loopTimer = null;
 
-function setArmed(on) {
+function setArmed(on, byUser = false) {
+  if (on) { // the schedule decides when automatic reads may run
+    const g = schedGate();
+    if (g === 'wait') { skipNote = 'Auto reads are waiting for the schedule (' + schedWhen() + '). Capture now and your 8BitDo still work.'; skipNoteAt = Date.now(); sev('auto blocked: before the schedule start'); if (byUser) tone('skipped'); setSub(); updateGoLive(); return; }
+    if (g === 'confirm') {
+      if (!byUser) { updateGoLive(); return; } // only your own press confirms going live
+      liveSlot = (schedSlot() || {}).start || 0; sev('schedule: you confirmed — going live');
+    }
+  }
   armed = on;
   if (on) { if (phase !== 'busy') phase = 'watch'; stillCount = 0; collect = null; needChange = false; noneRetries = 0; tone('ready'); }
   else { if (phase !== 'busy') phase = 'idle'; collect = null; tone('disarmed'); }
@@ -1655,7 +1666,7 @@ function tick() {
   if (phase === 'watch') {
     stillCount = still && pg.present && lastBright >= 35 ? stillCount + 1 : 0; // a dark picture (pocket, bag, lens covered) is never a card // nothing is read until a page is in view and still
     if (!pg.present) softSince = 0;
-    const allowed = !needChange && Date.now() >= nextAutoAt;
+    const allowed = !needChange && Date.now() >= nextAutoAt && !schedGate();
     if (allowed && stillCount >= S.stillFrames) {
       stack = null; collect = { n: 0, best: -1, forced: false, source: 'auto', motion };
       phase = 'collect';
@@ -2096,8 +2107,8 @@ function renderReader() {
   $('rInfo').textContent = f.info || '';
   $('rSent').src = lastSentUrl || ''; $('rSentBox').hidden = !lastSentUrl;
 }
-function openReader() { renderReader(); $('reader').hidden = false; }
-function closeReader() { $('reader').hidden = true; }
+function openReader() { renderReader(); $('reader').hidden = false; document.body.classList.add('lock'); $('rBody').scrollTop = 0; }
+function closeReader() { $('reader').hidden = true; if ($('sx').hidden) document.body.classList.remove('lock'); }
 $('btnReader').onclick = openReader; $('lastA').onclick = openReader; $('rClose').onclick = closeReader;
 $('rBig').onclick = () => { readerPx = Math.min(64, readerPx + 4); renderReader(); };
 $('rSmall').onclick = () => { readerPx = Math.max(14, readerPx - 4); renderReader(); };
@@ -2128,7 +2139,7 @@ $('btnStart').onclick = async () => {
   resumeArmed = false;
   loop();
 };
-$('btnArm').onclick = () => setArmed(!armed);
+$('btnArm').onclick = () => setArmed(!armed, true);
 $('btnStop').onclick = () => stopCurrent('button');
 (function stopLongPress() { // hold STOP for ~0.7 s: stop AND pause automatic reads
   let t = null, held = false;
@@ -2326,7 +2337,7 @@ function keyAction(k) {
   if (k === 'ArrowDown' || k === '-' || k === '_') return () => stepVol(-1);
   if (!running) return (k === ' ' || k === 'Enter' || k === 's') ? () => $('btnStart').click() : null;
   if (KEY_PRESS[k]) { const a = { single: S.btnSingle, double: S.btnDouble, triple: S.btnTriple }[KEY_PRESS[k]]; return () => doAction(a, 'key-' + (k === ' ' ? 'space' : k.toLowerCase())); }
-  if (k === 'a') return () => setArmed(!armed);
+  if (k === 'a') return () => setArmed(!armed, true);
   if (k === 'c') return () => forceCapture('key-c');
   if (k === 'r') return repeatLast;
   if (k === 'x' || k === 'Backspace') return () => stopCurrent('key-' + k.toLowerCase());
@@ -2372,7 +2383,7 @@ function runBound(action) {
   if (action === 'volUp') return stepVol(1);
   if (action === 'volDown') return stepVol(-1);
   if (!running) { if (action === 'toggle') $('btnStart').click(); return; }
-  if (action === 'toggle') setArmed(!armed);
+  if (action === 'toggle') setArmed(!armed, true);
   else if (action === 'capture') forceCapture('bound');
   else if (action === 'repeat') repeatLast();
   else if (action === 'stop') stopCurrent('bound');
@@ -2467,7 +2478,7 @@ setInterval(markRunning, 30000);
   box.hidden = false;
   const go = (e) => {
     if (running || box.hidden) return off();
-    if (e && e.target && e.target.closest && e.target.closest('details, input, select, textarea, a')) return; // using settings
+    if (e && e.target && e.target.closest && e.target.closest('details, input, select, textarea, a, #sx')) return; // using settings
     if (e && e.type === 'keydown') e.preventDefault();
     resumeArmed = !!r.armed; off(); $('btnStart').click();
   };
@@ -2592,6 +2603,26 @@ function fitStage() {
 ['loadedmetadata', 'resize', 'playing'].forEach((ev) => video.addEventListener(ev, fitStage));
 addEventListener('resize', fitStage); addEventListener('orientationchange', () => setTimeout(fitStage, 300));
 setInterval(fitStage, 1500);
+// ---------------------------------------------------------------- Settings: an iPhone-style list, one page at a time
+(function settingsUI() {
+  const sx = $('sx'), body = $('sBody'), pages = [...document.querySelectorAll('.spage')];
+  let cur = 'root', pushed = false;
+  function show(id) {
+    cur = id; pages.forEach((p) => { p.hidden = p.id !== 'pg-' + id; });
+    const pg = $('pg-' + id); $('sTitle').textContent = id === 'root' ? '' : pg.dataset.title; $('sBackTxt').textContent = id === 'root' ? 'Done' : 'Settings'; body.scrollTop = 0;
+  }
+  function open(id = 'root') { sx.hidden = false; document.body.classList.add('lock'); show(id); if (!pushed) { try { history.pushState({ sx: 1 }, ''); pushed = true; } catch {} } }
+  function close() { sx.hidden = true; if ($('reader').hidden) document.body.classList.remove('lock'); pushed = false; }
+  function back() { if (cur !== 'root') show('root'); else { if (pushed) { try { history.back(); return; } catch {} } close(); } }
+  $('btnSettings').onclick = () => open('root');
+  $('sBack').onclick = back;
+  document.querySelectorAll('[data-go]').forEach((b) => { b.onclick = () => show(b.dataset.go); });
+  addEventListener('popstate', () => { if (!sx.hidden) { if (cur !== 'root') { show('root'); try { history.pushState({ sx: 1 }, ''); } catch {} } else close(); } });
+  if (location.hash === '#settings') open('root');
+  window.openSettings = open;
+})();
+// A section that opens near the bottom of the screen scrolls itself into view, so its contents can be reached.
+document.addEventListener('toggle', (e) => { const d = e.target; if (d && d.tagName === 'DETAILS' && d.open) setTimeout(() => { try { d.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch {} }, 60); }, true);
 $('btnBack').onclick = () => {
   if (running && !confirm('Leave the show app? The camera will stop.')) return;
   try { speechSynthesis.cancel(); } catch {}
@@ -2636,6 +2667,21 @@ function schedSlot(now = new Date()) { // are we inside a start–stop slot? (al
 }
 const fmtIn = (ms) => { const m = Math.max(0, Math.round(ms / 60000)); return m >= 60 ? Math.floor(m / 60) + ' h ' + (m % 60) + ' min' : m + ' min'; };
 const hm = (ms) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+let liveSlot = 0; // start time of the slot you have confirmed going live for
+function schedGate() { // '' = automatic reads may run · 'wait' = before the start time · 'confirm' = start time reached, waiting for your OK
+  if (!S.schedOn) return '';
+  const sl = schedSlot(); if (!sl) return '';
+  if (!sl.in) return 'wait';
+  if (S.schedConfirm !== false && liveSlot !== sl.start) return 'confirm';
+  return '';
+}
+function schedWhen() { const sl = schedSlot(); return sl && !sl.in ? 'starts ' + new Date(sl.next).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : 'now'; }
+function updateGoLive() {
+  const g = running ? schedGate() : '', box = $('goLive'), sb = $('standby');
+  if (box) { box.hidden = g !== 'confirm'; if (g === 'confirm') { const sl = schedSlot(); $('goLiveTxt').textContent = 'It is ' + hm(Date.now()) + ' — the schedule runs until ' + hm(sl.end) + '. Nothing is read automatically until you confirm.'; } }
+  if (sb) { sb.hidden = g !== 'wait'; if (g === 'wait') sb.textContent = 'Standby — automatic reads are blocked until the schedule ' + schedWhen() + '. Capture now and your 8BitDo / earbud buttons still work.'; }
+}
+$('btnGoLive').onclick = () => { if (!running) return; setArmed(true, true); updateGoLive(); };
 let schedDone = 0, schedWasIn = null, schedTries = 0, schedNextTry = 0, schedBusy = false;
 function schedInfoNow() {
   const el = $('schedInfo'); if (!el) return;
@@ -2646,7 +2692,7 @@ function schedInfoNow() {
     : 'Next start ' + new Date(sl.next).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }) + ' (in ' + fmtIn(sl.next - Date.now()) + '). Keep the app open, the screen on and the phone plugged in.';
 }
 async function schedTick() {
-  if (!S.schedOn) { schedWasIn = null; schedInfoNow(); return; }
+  if (!S.schedOn) { schedWasIn = null; schedInfoNow(); updateGoLive(); return; }
   if (!wakeLock && !document.hidden) requestWakeLock(); // the screen has to stay on, or iOS freezes this page and the timer never fires
   const sl = schedSlot(); if (!sl) { schedInfoNow(); return; }
   if (sl.in) {
@@ -2659,7 +2705,11 @@ async function schedTick() {
     }
   } else if (schedWasIn === true && running) { sev('schedule: slot over'); stopApp('schedule ended'); }
   if (!sl.in) schedTries = 0;
-  schedWasIn = sl.in; schedInfoNow();
+  if (sl.in && schedWasIn === false && running && S.schedConfirm !== false) { // a new slot began: ask before anything is read
+    if (armed) setArmed(false);
+    liveSlot = 0; tone('ready'); sev('schedule: start time reached — waiting for you to go live');
+  }
+  schedWasIn = sl.in; schedInfoNow(); updateGoLive();
 }
 setInterval(() => { schedTick().catch(() => {}); }, 5000);
 function buildSchedDays() {
