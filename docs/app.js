@@ -217,7 +217,7 @@ function bindSettings() {
   });
 }
 function onSettingChanged(k) {
-  if (k === 'camId' || k === 'res' || k === 'camFps') { safeMode = false; if (running) startCamera().catch((e) => { camNote = 'Camera error: ' + e.message; setSub(); }); }
+  if (k === 'camId' || k === 'res' || k === 'camFps') { resStep = 0; if (running) startCamera().catch((e) => { camNote = 'Camera error: ' + e.message; setSub(); }); }
   if (k === 'torch') applyTorch();
   if (k === 'useCrop') drawCropBox();
   if (['stallLine', 'ttsVoice', 'ttsModel', 'cfModel', 'cfVoice', 'dgVoice', 'workerUrl', 'token'].includes(k)) { resetEngines(); checkWorker().then(prewarmVoice); }
@@ -1011,7 +1011,7 @@ let stream = null, track = null;
 let video = $('video');
 let lastFrameAt = performance.now(), lastCT = 0, lastCTAt = performance.now(), blackSince = 0, mutedSince = 0;
 let settleUntil = 0, restartingSince = 0, hiddenAt = 0;
-let camBusy = false, restarting = false, lastRestartAt = 0, camRestarts = 0, camNote = '', safeMode = false, safeSince = 0, safeGap = 90000;
+let camBusy = false, restarting = false, lastRestartAt = 0, camRestarts = 0, camNote = '', resStep = 0, safeSince = 0, safeGap = 90000;
 let stageFit = '';
 const hasRVFC = 'requestVideoFrameCallback' in HTMLVideoElement.prototype;
 
@@ -1029,6 +1029,13 @@ function freshVideoElement() {
   return v;
 }
 
+function stepRes() { // the size asked of the camera: the chosen one, or a little smaller after trouble (same shape, so the view isn't cropped)
+  const base = S.res === 'max' ? [4032, 3024] : S.res.split('x').map(Number);
+  if (!resStep) return base;
+  const small = S.res === 'max' ? [[1920, 1440], [1440, 1080]] : [0.75, 0.6667].map((f) => [Math.round(base[0] * f / 2) * 2, Math.round(base[1] * f / 2) * 2]);
+  const r = small[Math.min(resStep, 2) - 1];
+  return r[0] >= base[0] ? base : r;
+}
 async function startCamera(opts = {}) {
   if (camBusy) throw new Error('camera is busy');
   camBusy = true; restartingSince = Date.now();
@@ -1039,9 +1046,8 @@ async function openCamera(opts = {}) {
   stream = null; track = null;
   if (!opts.fast) await sleep(200); // give iOS a moment to release the camera (skipped inside a tap, which must be quick)
   let v;
-  if (safeMode) v = { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } };
-  else {
-    const [W, H] = S.res === 'max' ? [4032, 3024] : S.res.split('x').map(Number);
+  {
+    const [W, H] = stepRes();
     v = { width: { ideal: W }, height: { ideal: H }, frameRate: { ideal: +S.camFps || 15 } };
     const wantId = S.camId === 'wide' ? await wideId() : (S.camId === 'user' ? '' : S.camId); // 'user' = the old front-camera choice: no longer offered, use the back camera
     if (wantId) v.deviceId = { exact: wantId }; else v.facingMode = { ideal: 'environment' };
@@ -1054,10 +1060,10 @@ async function openCamera(opts = {}) {
     stream = await Promise.race([ask, sleep(10000).then(() => { late = true; const e = new Error('camera did not answer'); e.name = 'TimeoutError'; throw e; })]);
     ask.then((st) => { if (late) st.getTracks().forEach((t) => t.stop()); }, () => {});
   } catch (e) {
-    if (S.camId && !safeMode && e.name !== 'NotAllowedError') { sev('chosen camera would not open (' + (e.name || e.message) + ') — back to the automatic back camera'); S.camId = ''; saveSettings(); listCameras(); return openCamera(opts); } // saved camera gone: fall back
+    if (S.camId && e.name !== 'NotAllowedError') { sev('chosen camera would not open (' + (e.name || e.message) + ') — back to the automatic back camera'); S.camId = ''; saveSettings(); listCameras(); return openCamera(opts); } // saved camera gone: fall back
     throw e;
   }
-  if (S.camId === 'wide' && !safeMode && !opts.wideTried) { // names were hidden on the very first start: now they are known, so move to the ultra-wide
+  if (S.camId === 'wide' && !opts.wideTried) { // names were hidden on the very first start: now they are known, so move to the ultra-wide
     const id = await wideId(), cur = stream.getVideoTracks()[0].getSettings().deviceId;
     if (id && id !== cur) { sev('switching to the ultra-wide camera'); return openCamera({ ...opts, fast: true, wideTried: true }); }
     if (!id) { camNote = 'No ultra-wide camera found on this phone — using the normal back camera'; sev(camNote); }
@@ -1069,7 +1075,7 @@ async function openCamera(opts = {}) {
   lastFrameAt = lastCTAt = performance.now(); lastCT = 0; blackSince = 0; mutedSince = 0;
   await vid.play().catch(() => {});
   const caps = t.getCapabilities ? t.getCapabilities() : {};
-  if (!safeMode && S.res === 'max' && caps.width && caps.height) {
+  if (!resStep && S.res === 'max' && caps.width && caps.height) {
     try { await t.applyConstraints({ width: { ideal: caps.width.max }, height: { ideal: caps.height.max }, frameRate: { ideal: +S.camFps || 15 } }); } catch {}
   }
   for (let i = 0; i < 30 && !vid.videoWidth; i++) await sleep(100);
@@ -1077,8 +1083,8 @@ async function openCamera(opts = {}) {
   setupCamControls(caps);
   listCameras();
   prevGrey = null;
-  try { const st = t.getSettings ? t.getSettings() : {}, sr = $('stage').getBoundingClientRect(), vr = vid.getBoundingClientRect(); sev('camera opened: frame ' + vid.videoWidth + '×' + vid.videoHeight + ' · track ' + st.width + '×' + st.height + ' · stage ' + Math.round(sr.width) + '×' + Math.round(sr.height) + ' · video ' + Math.round(vr.width) + '×' + Math.round(vr.height) + (safeMode ? ' · safe mode' : '')); } catch {}
-  $('camInfo').textContent = (t.label || 'Camera') + ' · ' + vid.videoWidth + '×' + vid.videoHeight + (safeMode ? ' · safe mode' : '');
+  try { const st = t.getSettings ? t.getSettings() : {}, sr = $('stage').getBoundingClientRect(), vr = vid.getBoundingClientRect(); sev('camera opened: frame ' + vid.videoWidth + '×' + vid.videoHeight + ' · track ' + st.width + '×' + st.height + ' · stage ' + Math.round(sr.width) + '×' + Math.round(sr.height) + ' · video ' + Math.round(vr.width) + '×' + Math.round(vr.height) + (resStep ? ' · reduced resolution (step ' + resStep + ')' : '')); } catch {}
+  $('camInfo').textContent = (t.label || 'Camera') + ' · ' + vid.videoWidth + '×' + vid.videoHeight + (resStep ? ' · reduced resolution' : '');
 }
 
 // Tries again if the camera froze, went black, was stopped, or iOS blocked it after you left the app.
@@ -1096,13 +1102,15 @@ async function restartCamera(reason) {
   camNote = 'Restarting camera (' + reason + ')…'; setSub();
   logCapture({ t: Date.now(), trigger: 'watchdog', status: 'camera', reply: 'Camera restarted: ' + reason, error: '', latencyMs: 0 });
   let lastErr = null;
-  const plan = quick ? [true] : [false, false, true];
+  if (/^auto: sharper/.test(reason)) resStep = Math.max(0, resStep - 1); // idle retry: climb one step back up
+  const down = Math.min(2, resStep + 1);
+  const plan = quick ? [down] : [resStep, resStep, down]; // a second failure within 30 s steps the resolution down a little — never below 1280×960, same lens
   for (let i = 0; i < plan.length; i++) {
-    safeMode = plan[i];
+    resStep = plan[i];
     try {
       await startCamera({ fast: gesture && i === 0 });
-      camNote = safeMode ? 'Camera in safe mode (720p)' : '';
-      if (safeMode) { safeSince = Date.now(); sev('camera is in safe mode (720p, normal lens) — will try full quality again in ' + Math.round(safeGap / 1000) + ' s when idle'); } else safeGap = 90000;
+      camNote = resStep ? 'Camera at reduced resolution' : '';
+      if (resStep) { safeSince = Date.now(); sev('camera is at a reduced resolution (step ' + resStep + ', same lens) — will try a sharper picture again in ' + Math.round(safeGap / 1000) + ' s when idle'); } else safeGap = 90000;
       camLost = false; autoRetries = 0; showCamLost(false);
       prevGrey = null; stillCount = 0; restarting = false; lastRestartAt = Date.now(); setSub();
       return;
@@ -1112,7 +1120,7 @@ async function restartCamera(reason) {
       await sleep(1200);
     }
   }
-  safeMode = false; restarting = false; camLost = true;
+  resStep = 0; restarting = false; camLost = true;
   logCapture({ t: Date.now(), trigger: 'watchdog', status: 'camera', reply: 'Camera could not reconnect: ' + (lastErr ? lastErr.name + ' — ' + lastErr.message : ''), error: '', latencyMs: 0 });
   showCamLost(true, lastErr);
   // quiet background retries with longer gaps, then every 30 s for as long as the app is open
@@ -1149,7 +1157,7 @@ setInterval(() => {
   if (track && track.muted) { if (!mutedSince) mutedSince = now; } else mutedSince = 0;
   const showing = document.body.classList.contains('showmode');
   const frozen = showing ? now - lastCTAt > 4000 : ((hasRVFC && now - lastFrameAt > 4000) || now - lastCTAt > 4000);
-  if (safeMode && (phase === 'watch' || phase === 'idle') && !frozen && now > settleUntil && Date.now() - safeSince > safeGap) { safeGap = Math.min(600000, safeGap * 2); safeSince = Date.now(); restartCamera('auto: back to full quality'); return; }
+  if (resStep && (phase === 'watch' || phase === 'idle') && !frozen && now > settleUntil && Date.now() - safeSince > safeGap) { safeGap = Math.min(600000, safeGap * 2); safeSince = Date.now(); restartCamera('auto: sharper picture again'); return; }
   if (!track || track.readyState !== 'live') restartCamera('camera stopped');
   else if (mutedSince && now - mutedSince > 3000) restartCamera('camera muted by iOS');
   else if (frozen) restartCamera('picture frozen');
@@ -1766,7 +1774,7 @@ async function runCapture(c, my) {
   const entry = {
     t: Date.now(), trigger: c.source, sharp: Math.round(c.best), motion: +c.motion.toFixed(1),
     w: bestCanvas.width, h: bestCanvas.height, kb: Math.round(dataUrl.length * 0.75 / 1024),
-    thumb: thumbOf(bestCanvas), cam: video.videoWidth + '×' + video.videoHeight + (frameRot() ? ' (turned upright)' : '') + (safeMode ? ' · SAFE MODE 720p' : ''),
+    thumb: thumbOf(bestCanvas), cam: video.videoWidth + '×' + video.videoHeight + (frameRot() ? ' (turned upright)' : '') + (resStep ? ' · REDUCED RES step ' + resStep : ''),
     frameAge: Math.round(performance.now() - lastFrameAt),
     pagePct: Math.round((lastPage.frac || 0) * 100), pageNote: lastPage.reason || '', soft: !!c.soft, enh,
   };

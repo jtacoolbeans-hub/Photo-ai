@@ -551,6 +551,6 @@ Settings → Upload size → **Enhance the picture before sending** (on by defau
 
 In dim light also try 10 fps (Camera & crop → frame rate: a lower rate lets the camera expose longer), the torch, and the main lens instead of the ultra-wide.
 
-## Sideways pictures and safe mode (app 1.27)
+## Sideways pictures and camera trouble (app 1.27)
 - iOS sometimes sends the camera's own sideways (landscape) picture while the phone is held upright, often when it points down at a desk. The app now turns that picture upright (Settings → Camera & crop → Sideways picture: quarter turn left / right / off), so the live view, crop box and the photo sent all stay upright.
-- If the camera falls into 720p safe mode, the app tries full quality again by itself when idle (after 90 s, then 3 min, up to 10 min), and each answer card shows "SAFE MODE 720p" in its camera line while it is on.
+- The old 720p "safe mode" is gone: it dropped your lens choice, cropped the view and never ended. If the camera needs a second restart within 30 s, the app now asks for a slightly smaller picture of the same shape (75%, then 67% of your chosen size, e.g. 1920×1440 → 1440×1080 → 1280×960) on the same lens. When idle it climbs back up one step at a time (after 90 s, then 3 min, up to 10 min). Each answer card shows "REDUCED RES" in its camera line while it is below your chosen size.
