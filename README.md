@@ -550,3 +550,7 @@ The phone's own Camera app takes a still *photo*: it merges several exposures, l
 Settings → Upload size → **Enhance the picture before sending** (on by default) and **Frames to merge** (1–10). The Reader now has "The picture that was sent" so you can see exactly what the AI got. The picture frozen on screen after a capture is only a small preview, not the sent picture, so do not judge sharpness from it. No Worker update needed.
 
 In dim light also try 10 fps (Camera & crop → frame rate: a lower rate lets the camera expose longer), the torch, and the main lens instead of the ultra-wide.
+
+## Sideways pictures and safe mode (app 1.27)
+- iOS sometimes sends the camera's own sideways (landscape) picture while the phone is held upright, often when it points down at a desk. The app now turns that picture upright (Settings → Camera & crop → Sideways picture: quarter turn left / right / off), so the live view, crop box and the photo sent all stay upright.
+- If the camera falls into 720p safe mode, the app tries full quality again by itself when idle (after 90 s, then 3 min, up to 10 min), and each answer card shows "SAFE MODE 720p" in its camera line while it is on.

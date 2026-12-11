@@ -14,7 +14,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.26.1';
+const APP_VERSION = '1.27.0';
 const MIN_WORKER_VERSION = 5;
 const RECOMMENDED_WORKER_VERSION = 12; // 12 = several keys per provider + Groq-timeout crash fix; 11 = Claude, Groq and Gemini in the order you choose
 
@@ -135,7 +135,7 @@ const DEFAULTS = {
   schedOn: false, schedStart: '19:00', schedStop: '22:00', schedDays: [1, 1, 1, 1, 1, 1, 1], schedArm: true, speakQuestion: false, thinkTicks: true,
   btnSingle: 'toggle', btnDouble: 'capture', btnTriple: 'repeat', autoArm: false, keyboard: true, gamepad: true, binds: {}, sayReady: true, pressOverrides: true,
   camId: '', res: '1920x1440', camFps: 15, zoom: null, torch: false,
-  useCrop: true, crop: { x: 0.1, y: 0.15, w: 0.8, h: 0.7 },
+  rotate: 'left', useCrop: true, crop: { x: 0.1, y: 0.15, w: 0.8, h: 0.7 },
   motionThresh: 4, sharpMin: 20, changeThresh: 10, cooldownSec: 4,
   pageDetect: 'broad', minPagePct: 2, focusWaitSec: 2, emptyRef: null,
   idleFps: 1, ...PRESETS.fast,
@@ -1011,7 +1011,7 @@ let stream = null, track = null;
 let video = $('video');
 let lastFrameAt = performance.now(), lastCT = 0, lastCTAt = performance.now(), blackSince = 0, mutedSince = 0;
 let settleUntil = 0, restartingSince = 0, hiddenAt = 0;
-let camBusy = false, restarting = false, lastRestartAt = 0, camRestarts = 0, camNote = '', safeMode = false;
+let camBusy = false, restarting = false, lastRestartAt = 0, camRestarts = 0, camNote = '', safeMode = false, safeSince = 0, safeGap = 90000;
 let stageFit = '';
 const hasRVFC = 'requestVideoFrameCallback' in HTMLVideoElement.prototype;
 
@@ -1102,6 +1102,7 @@ async function restartCamera(reason) {
     try {
       await startCamera({ fast: gesture && i === 0 });
       camNote = safeMode ? 'Camera in safe mode (720p)' : '';
+      if (safeMode) { safeSince = Date.now(); sev('camera is in safe mode (720p, normal lens) — will try full quality again in ' + Math.round(safeGap / 1000) + ' s when idle'); } else safeGap = 90000;
       camLost = false; autoRetries = 0; showCamLost(false);
       prevGrey = null; stillCount = 0; restarting = false; lastRestartAt = Date.now(); setSub();
       return;
@@ -1148,6 +1149,7 @@ setInterval(() => {
   if (track && track.muted) { if (!mutedSince) mutedSince = now; } else mutedSince = 0;
   const showing = document.body.classList.contains('showmode');
   const frozen = showing ? now - lastCTAt > 4000 : ((hasRVFC && now - lastFrameAt > 4000) || now - lastCTAt > 4000);
+  if (safeMode && (phase === 'watch' || phase === 'idle') && !frozen && now > settleUntil && Date.now() - safeSince > safeGap) { safeGap = Math.min(600000, safeGap * 2); safeSince = Date.now(); restartCamera('auto: back to full quality'); return; }
   if (!track || track.readyState !== 'live') restartCamera('camera stopped');
   else if (mutedSince && now - mutedSince > 3000) restartCamera('camera muted by iOS');
   else if (frozen) restartCamera('picture frozen');
@@ -1215,9 +1217,33 @@ $('zoom').addEventListener('input', () => {
 });
 
 // ---------------------------------------------------------------- crop box
+// iOS sometimes hands over the camera's own sideways (landscape) picture while the phone is held upright, most often when it
+// points down at a desk. Such a picture is turned a quarter turn here, so the screen, the crop box and the photo sent all stay upright.
+function frameRot() { // 0, 270 (turn a quarter to the left) or 90 (to the right)
+  const w = video.videoWidth, h = video.videoHeight;
+  if (S.rotate === 'off' || !w || !h || w <= h || innerWidth > innerHeight) return 0;
+  return S.rotate === 'right' ? 90 : 270;
+}
+function vSize() { const w = video.videoWidth, h = video.videoHeight; return frameRot() ? { w: h, h: w } : { w, h }; }
+function drawV(ctx, r, dx, dy, dw, dh) { // draw the crop rectangle r (in upright coordinates) of the current frame
+  const rot = frameRot();
+  if (!rot) { ctx.drawImage(video, r.sx, r.sy, r.sw, r.sh, dx, dy, dw, dh); return; }
+  const W = video.videoWidth, H = video.videoHeight;
+  ctx.save();
+  if (rot === 270) {
+    const ssw = r.sh, ssh = r.sw;
+    ctx.setTransform(0, -dh / ssw, dw / ssh, 0, dx, dy + dh);
+    ctx.drawImage(video, W - r.sy - r.sh, r.sx, ssw, ssh, 0, 0, ssw, ssh);
+  } else {
+    const ssw = r.sh, ssh = r.sw;
+    ctx.setTransform(0, dh / ssw, -dw / ssh, 0, dx + dw, dy);
+    ctx.drawImage(video, r.sy, H - r.sx - r.sw, ssw, ssh, 0, 0, ssw, ssh);
+  }
+  ctx.restore();
+}
 function cropRect() {
   const c = S.useCrop ? S.crop : { x: 0, y: 0, w: 1, h: 1 };
-  const vw = video.videoWidth, vh = video.videoHeight;
+  const { w: vw, h: vh } = vSize();
   return { sx: Math.round(c.x * vw), sy: Math.round(c.y * vh), sw: Math.max(8, Math.round(c.w * vw)), sh: Math.max(8, Math.round(c.h * vh)) };
 }
 function drawCropBox() {
@@ -1420,7 +1446,7 @@ function updateEmptyInfo() {
 function measureMotion(r) {
   const w = 160, h = Math.max(8, Math.round(160 * r.sh / r.sw));
   if (anCanvas.width !== w || anCanvas.height !== h) { anCanvas.width = w; anCanvas.height = h; prevGrey = null; }
-  anCtx.drawImage(video, r.sx, r.sy, r.sw, r.sh, 0, 0, w, h);
+  drawV(anCtx, r, 0, 0, w, h);
   const img = anCtx.getImageData(0, 0, w, h), d = img.data, g = new Float32Array(w * h);
   for (let i = 0, j = 0; j < g.length; i += 4, j++) g[j] = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
   lastRGBA = { data: d, w, h };
@@ -1437,7 +1463,7 @@ function measureMotion(r) {
 function measureSharpness(r) {
   const w = Math.min(800, r.sw), h = Math.max(8, Math.round(w * r.sh / r.sw));
   if (shCanvas.width !== w || shCanvas.height !== h) { shCanvas.width = w; shCanvas.height = h; }
-  shCtx.drawImage(video, r.sx, r.sy, r.sw, r.sh, 0, 0, w, h);
+  drawV(shCtx, r, 0, 0, w, h);
   const g = greyOf(shCtx, w, h);
   lastGrey = { g, w, h };
   let s = 0, s2 = 0, n = 0;
@@ -1450,7 +1476,7 @@ function measureSharpness(r) {
 function grabBest(r) {
   const scale = Math.min(1, (+S.maxSide || 2048) / Math.max(r.sw, r.sh));
   bestCanvas.width = Math.round(r.sw * scale); bestCanvas.height = Math.round(r.sh * scale);
-  bestCtx.drawImage(video, r.sx, r.sy, r.sw, r.sh, 0, 0, bestCanvas.width, bestCanvas.height);
+  drawV(bestCtx, r, 0, 0, bestCanvas.width, bestCanvas.height);
 }
 // ---------------------------------------------------------------- picture enhancement (1.26)
 // The phone's own Camera app takes a still PHOTO: it merges several exposures, lifts the shadows and sharpens.
@@ -1497,7 +1523,7 @@ function stackAddNow(r, sh) {
   }
   const k = W / lastGrey.w;
   if (stackTmp.width !== W || stackTmp.height !== H) { stackTmp.width = W; stackTmp.height = H; } else stackCtx.clearRect(0, 0, W, H);
-  stackCtx.drawImage(video, r.sx, r.sy, r.sw, r.sh, Math.round(-dx * k), Math.round(-dy * k), W, H);
+  drawV(stackCtx, r, Math.round(-dx * k), Math.round(-dy * k), W, H);
   const d = stackCtx.getImageData(0, 0, W, H).data, acc = stack.acc, cnt = stack.cnt;
   for (let i = 0, j = 0, p = 0; j < W * H; j++, i += 4, p += 3) if (d[i + 3] > 250) { acc[p] += d[i]; acc[p + 1] += d[i + 1]; acc[p + 2] += d[i + 2]; cnt[j]++; }
   stack.n++; stack.ms = (stack.ms || 0) + (performance.now() - t0);
@@ -1711,8 +1737,8 @@ function freezeView() {
   if (S.freezeMode === 'off' || !video.videoWidth) return;
   try {
     const c = document.createElement('canvas'), w = 900;
-    c.width = w; c.height = Math.round(w * video.videoHeight / video.videoWidth);
-    c.getContext('2d').drawImage(video, 0, 0, c.width, c.height);
+    const vs = vSize(); c.width = w; c.height = Math.round(w * vs.h / vs.w);
+    drawV(c.getContext('2d'), { sx: 0, sy: 0, sw: vs.w, sh: vs.h }, 0, 0, c.width, c.height);
     $('frozenShot').src = c.toDataURL('image/jpeg', 0.8);
   } catch {}
   $('frozenShot').hidden = false; $('frozenTag').hidden = false;
@@ -1740,7 +1766,7 @@ async function runCapture(c, my) {
   const entry = {
     t: Date.now(), trigger: c.source, sharp: Math.round(c.best), motion: +c.motion.toFixed(1),
     w: bestCanvas.width, h: bestCanvas.height, kb: Math.round(dataUrl.length * 0.75 / 1024),
-    thumb: thumbOf(bestCanvas), cam: video.videoWidth + '×' + video.videoHeight,
+    thumb: thumbOf(bestCanvas), cam: video.videoWidth + '×' + video.videoHeight + (frameRot() ? ' (turned upright)' : '') + (safeMode ? ' · SAFE MODE 720p' : ''),
     frameAge: Math.round(performance.now() - lastFrameAt),
     pagePct: Math.round((lastPage.frac || 0) * 100), pageNote: lastPage.reason || '', soft: !!c.soft, enh,
   };
@@ -2526,12 +2552,16 @@ setInterval(() => { if (!document.hidden && $('voiceBlocks') && $('voiceBlocks')
 // The picture is sized by us (not by the video's own size), so a camera restart or resolution change on iOS can't leave it tiny in a big box.
 function fitStage() {
   const st = $('stage'); if (!st.classList.contains('on') || document.body.classList.contains('showmode')) return;
-  const vw = video.videoWidth, vh = video.videoHeight; if (!vw || !vh) return;
+  const { w: vw, h: vh } = vSize(); if (!vw || !vh) return;
+  const rot = frameRot();
   const avail = Math.max(120, (st.parentElement.clientWidth || innerWidth) - 16 - 4);
   const maxH = Math.max(170, innerHeight - 480) - 4;
   const cw = Math.floor(Math.min(avail, maxH * vw / vh)), ch = Math.round(cw * vh / vw);
-  const key = cw + 'x' + ch; if (key === stageFit) return; stageFit = key;
+  const key = cw + 'x' + ch + 'r' + rot; if (key === stageFit) return; stageFit = key;
   st.style.width = (cw + 4) + 'px'; st.style.height = (ch + 4) + 'px';
+  const vs = video.style; // a sideways frame is shown turned: lay the video out sideways inside the stage, then rotate it
+  if (rot) { vs.width = ch + 'px'; vs.height = cw + 'px'; vs.left = ((cw - ch) / 2) + 'px'; vs.top = ((ch - cw) / 2) + 'px'; vs.right = vs.bottom = 'auto'; vs.transform = 'rotate(' + (rot === 270 ? -90 : 90) + 'deg)'; }
+  else { vs.width = vs.height = vs.left = vs.top = vs.right = vs.bottom = vs.transform = ''; }
 }
 ['loadedmetadata', 'resize', 'playing'].forEach((ev) => video.addEventListener(ev, fitStage));
 addEventListener('resize', fitStage); addEventListener('orientationchange', () => setTimeout(fitStage, 300));
